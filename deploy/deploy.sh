@@ -21,6 +21,6 @@ test -d .venv || python3.12 -m venv .venv
 .venv/bin/pip install -q -r requirements.txt
 pm2 startOrReload deploy/ecosystem.config.js
 pm2 save >/dev/null
-sleep 2
+for i in \$(seq 1 30); do curl -fsS http://127.0.0.1:3020/healthz >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS http://127.0.0.1:3020/healthz && echo " · healthy"
 REMOTE
