@@ -1,0 +1,131 @@
+# CI on every push and pull request; deploys main to https://chuncheon.uz once both checks pass.
+name: CI/CD
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    services:
+      mongodb:                       # the e2e tests run the real server against a throwaway database
+        image: mongo:8.0
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build           # tsc --noEmit && vite build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 3
+
+  deploy:
+    name: Deploy to chuncheon.uz
+    needs: [backend, frontend]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://chuncheon.uz
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_TARGET: ubuntu@168.110.19.228
+      APP_DIR: /home/ubuntu/apps/mcp-auth-lab
+      # The server's host key, pinned (SHA256:a8tvMG+AhgD4G3QxmmyzQhiZn918g4SI7YfST4aU7K0).
+      KNOWN_HOST: "168.110.19.228 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAOroEqlaShLTEW5i18YwOK/KkqSbiwtKf6qTUPfDq0O"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # A restart ends every in-memory session, so pushes that only touch docs, tests or CI don't deploy.
+      - name: Anything to deploy?
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "${{ github.event_name }}" != "push" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qE '^(app/|frontend/|deploy/|requirements[^/]*\.txt$)'; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "Only docs, tests or CI changed: nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.changes.outputs.deploy == 'true'
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - name: SSH setup
+        if: steps.changes.outputs.deploy == 'true'
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOST" > ~/.ssh/known_hosts
+      # Same as deploy/deploy.sh: the server's .env, .venv and data/ (signing key) are never touched.
+      - name: Sync files
+        if: steps.changes.outputs.deploy == 'true'
+        run: >-
+          rsync -az --delete
+          --exclude .git --exclude .github --exclude .venv --exclude .env --exclude data/
+          --exclude __pycache__ --exclude .pytest_cache --exclude frontend/node_modules --exclude .DS_Store
+          ./ "$DEPLOY_TARGET:$APP_DIR/"
+      - name: Install and restart
+        if: steps.changes.outputs.deploy == 'true'
+        run: |
+          ssh "$DEPLOY_TARGET" bash -s -- "$APP_DIR" <<'REMOTE'
+          set -euo pipefail
+          cd "$1"
+          test -d .venv || python3.12 -m venv .venv
+          .venv/bin/pip install -q --upgrade pip
+          .venv/bin/pip install -q -r requirements.txt
+          pm2 startOrReload deploy/ecosystem.config.js
+          pm2 save >/dev/null
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3020/healthz >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3020/healthz && echo " · healthy"
+          REMOTE
+      - name: Public check
+        if: steps.changes.outputs.deploy == 'true'
+        run: curl -fsS --retry 5 --retry-delay 2 https://chuncheon.uz/healthz
