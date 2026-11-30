@@ -1,0 +1,53 @@
+.origin-badge svg {
+  margin-left: -1px;
+}
+
+.origin-badge--anthropic,
+.origin-badge--openai {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.era-badge {
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.era-badge--legacy {
+  border-style: dashed;
+}
+
+.flow-arrow {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+
+  svg {
+    flex-shrink: 0;
+    fill: none;
+    stroke: var(--text-muted);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  &.is-ghost svg path:first-child {
+    stroke-dasharray: 3 3;
+  }
+}
+
+.flow-arrow__node {
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  font-weight: 600;
+  white-space: nowrap;
+
+  .flow-arrow.is-ghost & {
+    border-style: dashed;
+  }
+}

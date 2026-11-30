@@ -1,0 +1,164 @@
+// Design tokens as CSS custom properties.
+// Light is the default; dark applies with the OS setting unless the user picked a theme
+// (html[data-theme=light|dark] set by the header toggle).
+
+@mixin light {
+  color-scheme: light;
+
+  // Surfaces
+  --bg: #f3f4f6;
+  --surface: #ffffff;
+  --surface-2: #f8f9fa;
+  --surface-sunken: #eceef1;
+  --inverse: #1b1f24;
+  --on-inverse: #f5f6f8;
+  --border: #e0e3e8;
+  --border-strong: #c6ccd3;
+
+  // Text
+  --text: #14171b;
+  --text-muted: #525a65;
+  --text-faint: #69717d;
+
+  // The one accent (+ focus)
+  --accent: #0e7490;
+  --accent-hover: #155e75;
+  --accent-text: #0e7490;
+  --accent-soft: #e3f4f8;
+  --on-accent: #ffffff;
+  --focus: #0891b2;
+
+  // Event kinds: base (strokes, dots) / text (readable on surfaces) / soft (tinted fills)
+  --k-mcp: #2563eb;
+  --k-mcp-text: #1d4ed8;
+  --k-mcp-soft: #e9f0fe;
+  --k-oauth: #f59e0b;
+  --k-oauth-text: #a35100;
+  --k-oauth-soft: #fdf3dc;
+  --k-google: #16a34a;
+  --k-google-text: #15803d;
+  --k-google-soft: #e6f6ec;
+  --k-discovery: #7c3aed;
+  --k-discovery-text: #6d28d9;
+  --k-discovery-soft: #f0eafe;
+  --k-ghost: #959ca6;
+  --k-ghost-text: #59616c;
+  --k-ghost-soft: #eef0f2;
+  --k-error: #dc2626;
+  --k-error-text: #b91c1c;
+  --k-error-soft: #fdeaea;
+  --k-ok: #16a34a;
+  --k-ok-text: #15803d;
+  --k-ok-soft: #e6f6ec;
+  --k-redirect: #64748b;
+  --k-redirect-text: #475569;
+  --k-redirect-soft: #eef1f5;
+
+  // Diagram
+  --lane: #aeb5bf;
+  --node-fill: #ffffff;
+  --node-stroke: #c6ccd3;
+
+  // Depth
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.07);
+  --shadow-2: 0 6px 18px rgba(16, 24, 40, 0.12);
+  --shadow-3: 0 24px 60px rgba(16, 24, 40, 0.25);
+  --backdrop: rgba(15, 18, 22, 0.45);
+}
+
+@mixin dark {
+  color-scheme: dark;
+
+  --bg: #0b0e11;
+  --surface: #13171c;
+  --surface-2: #181d23;
+  --surface-sunken: #0e1115;
+  --inverse: #e8ebee;
+  --on-inverse: #111418;
+  --border: #252b33;
+  --border-strong: #3a434e;
+
+  --text: #e6e9ed;
+  --text-muted: #a5aeb9;
+  --text-faint: #8a94a0;
+
+  --accent: #22d3ee;
+  --accent-hover: #67e8f9;
+  --accent-text: #67e8f9;
+  --accent-soft: rgba(34, 211, 238, 0.13);
+  --on-accent: #052a33;
+  --focus: #22d3ee;
+
+  --k-mcp: #60a5fa;
+  --k-mcp-text: #93c5fd;
+  --k-mcp-soft: rgba(96, 165, 250, 0.15);
+  --k-oauth: #fbbf24;
+  --k-oauth-text: #fcd34d;
+  --k-oauth-soft: rgba(251, 191, 36, 0.13);
+  --k-google: #4ade80;
+  --k-google-text: #86efac;
+  --k-google-soft: rgba(74, 222, 128, 0.12);
+  --k-discovery: #a78bfa;
+  --k-discovery-text: #c4b5fd;
+  --k-discovery-soft: rgba(167, 139, 250, 0.15);
+  --k-ghost: #6f7884;
+  --k-ghost-text: #a5aeb9;
+  --k-ghost-soft: rgba(148, 158, 170, 0.12);
+  --k-error: #f87171;
+  --k-error-text: #fca5a5;
+  --k-error-soft: rgba(248, 113, 113, 0.15);
+  --k-ok: #4ade80;
+  --k-ok-text: #86efac;
+  --k-ok-soft: rgba(74, 222, 128, 0.12);
+  --k-redirect: #94a3b8;
+  --k-redirect-text: #cbd5e1;
+  --k-redirect-soft: rgba(148, 163, 184, 0.14);
+
+  --lane: #4b5561;
+  --node-fill: #161b21;
+  --node-stroke: #3a434e;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 24px 64px rgba(0, 0, 0, 0.65);
+  --backdrop: rgba(0, 0, 0, 0.6);
+}
+
+:root {
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --fs-xs: 11px;
+  --fs-sm: 12.5px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 19px;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+
+  --header-h: 56px;
+  --rail: 44px;
+
+  @include light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    @include dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  @include dark;
+}

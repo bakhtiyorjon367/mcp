@@ -1,0 +1,128 @@
+@use '../styles/mixins' as m;
+
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: var(--header-h);
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+
+  @include m.phone {
+    gap: 6px;
+    padding: 0 8px 0 12px;
+  }
+}
+
+.app-header__brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.app-header__logo {
+  align-self: center;
+  flex-shrink: 0;
+
+  rect {
+    fill: var(--accent);
+  }
+
+  path {
+    fill: none;
+    stroke: var(--on-accent);
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+
+  circle {
+    fill: var(--on-accent);
+  }
+}
+
+.app-header__title {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.app-header__host {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+
+  @include m.phone {
+    display: none;
+  }
+}
+
+.app-header__right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-header__placeholder {
+  width: 84px;
+  height: 32px;
+  border-radius: var(--r-pill);
+  background: var(--surface-sunken);
+}
+
+// Live connection indicator
+.live-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.live-dot__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--k-ghost);
+}
+
+.live-dot--live .live-dot__dot {
+  background: var(--k-ok);
+  box-shadow: 0 0 0 3px var(--k-ok-soft);
+  animation: live-pulse 2s ease-in-out infinite;
+}
+
+.live-dot--connecting .live-dot__dot,
+.live-dot--reconnecting .live-dot__dot {
+  background: var(--k-oauth);
+}
+
+.live-dot--offline .live-dot__dot {
+  background: var(--k-error);
+}
+
+.live-dot__label {
+  @include m.phone {
+    display: none;
+  }
+}
+
+@keyframes live-pulse {
+  50% {
+    box-shadow: 0 0 0 5px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot--live .live-dot__dot {
+    animation: none;
+  }
+}

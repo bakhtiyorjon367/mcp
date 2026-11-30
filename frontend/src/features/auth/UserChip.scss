@@ -1,0 +1,100 @@
+.user-chip {
+  position: relative;
+}
+
+.user-chip__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 8px 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+
+  > svg {
+    color: var(--text-muted);
+  }
+}
+
+.user-chip__avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.user-chip__name {
+  max-width: 140px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-chip__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  display: grid;
+  width: 250px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+
+  > button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    font-size: var(--fs-sm);
+    text-align: left;
+    cursor: pointer;
+
+    &:hover:not(:disabled),
+    &:focus-visible {
+      background: var(--surface-sunken);
+    }
+
+    &:disabled {
+      opacity: 0.6;
+    }
+  }
+}
+
+.user-chip__who {
+  display: grid;
+  gap: 1px;
+  margin-bottom: 4px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+
+  .muted {
+    font-size: var(--fs-xs);
+    overflow-wrap: anywhere;
+  }
+}
+
+.user-chip__error {
+  padding: 4px 10px 6px;
+  font-size: var(--fs-xs);
+}

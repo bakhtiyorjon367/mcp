@@ -1,0 +1,116 @@
+.json-view {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-sunken);
+  min-width: 0;
+}
+
+.json-view__float {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+}
+
+.json-view__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.json-view__label {
+  min-width: 0;
+  color: var(--text-muted);
+  font: 600 var(--fs-xs) / 1.3 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.json-view__head + .json-view__code {
+  padding-right: 12px;
+}
+
+.json-view__code {
+  margin: 0;
+  padding: 10px 40px 10px 12px;
+  max-height: 520px;
+  overflow: auto;
+  font: 12.5px / 1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+
+  &--text {
+    padding-left: 12px;
+    padding-right: 44px;
+  }
+}
+
+.j-children {
+  margin-left: 2px;
+  padding-left: 16px;
+  border-left: 1px dotted var(--border-strong);
+}
+
+.j-line {
+  position: relative;
+}
+
+.j-toggle,
+.j-fold {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 3px;
+
+  &:hover {
+    color: var(--text);
+    background: var(--surface);
+  }
+}
+
+.j-caret {
+  display: inline-block;
+  width: 11px;
+  color: var(--text-faint);
+  font-size: 10px;
+  text-align: left;
+}
+
+.j-more {
+  padding: 0 4px;
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.j-key {
+  color: var(--k-mcp-text);
+}
+
+.j-str {
+  color: var(--k-google-text);
+}
+
+.j-num {
+  color: var(--k-oauth-text);
+}
+
+.j-bool {
+  color: var(--k-discovery-text);
+}
+
+.j-null {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.j-punct {
+  color: var(--text-muted);
+}

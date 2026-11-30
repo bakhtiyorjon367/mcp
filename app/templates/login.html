@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+  {% if flow %}
+    <h1>Sign in to connect</h1>
+    <p class="muted">An app wants to read your files on chuncheon.uz. Sign in first; you'll approve access on the next screen.</p>
+    <div class="lab">
+      <b>What's happening:</b> {% if flow.registration == 'cimd' %}{{ flow.client_id.split('/')[2] }}{% else %}{{ flow.client_name or 'A client' }}{% endif %}
+      opened this page in your browser (the OAuth "popup"). Your password goes only to chuncheon.uz — the app never sees it.
+      <dl>
+        <dt>app</dt><dd>{{ flow.client_name or flow.client_id }}</dd>
+        <dt>returns to</dt><dd>{{ flow.redirect_uri.split('/')[2] }}</dd>
+        <dt>scopes</dt><dd>{{ flow.scope }}</dd>
+        <dt>flow</dt><dd>{{ flow.flow_id }}</dd>
+      </dl>
+    </div>
+  {% else %}
+    <h1>Sign in to the lab</h1>
+    <p class="muted">Sign in to upload files and watch your own traffic. The same session is reused by Claude's sign-in popup (single sign-on).</p>
+  {% endif %}
+
+  {% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+
+  <form method="post" action="/login" autocomplete="on">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if flow %}<input type="hidden" name="flow_id" value="{{ flow.flow_id }}">{% endif %}
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="btn primary" type="submit">Sign in with password</button>
+  </form>
+
+  <div class="or">or</div>
+  {% if google_enabled %}
+    <a class="btn ghost" href="/oauth/google/start?{% if flow %}flow={{ flow.flow_id }}{% else %}next={{ next_url | urlencode }}{% endif %}">
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.5 12.5h-4.5v-2h6.4c.1.5.1 1 .1 1.5 0 3.6-2.6 6-6.5 6a6 6 0 1 1 4.1-10.4l-1.5 1.5A4 4 0 1 0 16.5 12.5z" fill="currentColor"/></svg>
+      Continue with Google
+    </a>
+  {% else %}
+    <a class="btn ghost" aria-disabled="true" title="Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server">Continue with Google (not configured)</a>
+  {% endif %}
+  <p class="muted" style="margin-top:16px">Sample accounts: {{ sample_users | join(', ') }} — passwords are in the server's <code>.env</code>.</p>
+{% endblock %}

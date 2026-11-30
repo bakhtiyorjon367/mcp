@@ -1,0 +1,39 @@
+.inspector {
+  display: grid;
+  gap: 8px;
+
+  textarea {
+    width: 100%;
+    min-height: 110px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--surface-sunken);
+    font: 12.5px / 1.5 var(--font-mono);
+    resize: vertical;
+    overflow-wrap: anywhere;
+
+    &:focus-visible {
+      outline-offset: 0;
+    }
+  }
+}
+
+.inspector__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.inspector__note {
+  font-size: var(--fs-sm);
+}
+
+.inspector__error {
+  margin-top: 12px;
+}
+
+.inspector__result {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}

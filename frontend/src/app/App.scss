@@ -1,0 +1,33 @@
+@use '../styles/mixins' as m;
+
+// Desktop: the page never scrolls — each pane scrolls on its own.
+// Stacked (< 900px): normal page scrolling.
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+
+  @include m.stacked {
+    height: auto;
+    min-height: 100dvh;
+  }
+}
+
+.app__banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--k-oauth);
+  background: var(--k-oauth-soft);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+.app__main {
+  flex: 1;
+  min-height: 0;
+}

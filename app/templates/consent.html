@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Allow access?{% endblock %}
+{% block content %}
+  <h1>Allow <span style="color:var(--accent)">{{ app_name }}</span> to access your files?</h1>
+  <p class="muted">{{ app_detail }}</p>
+
+  <div class="who">
+    <div class="avatar" aria-hidden="true">{{ session.username[:1] | upper }}</div>
+    <div style="flex:1">
+      <b>{{ session.username }}</b>
+      <span class="pill">{{ 'Google' if session.auth_method == 'google' else 'Password' }}</span>
+      <div class="muted">signed in on chuncheon.uz</div>
+    </div>
+    <a href="/authorize/switch?flow={{ flow.flow_id }}" class="muted">Not you?</a>
+  </div>
+
+  <b>It will be able to:</b>
+  <ul class="scopes">
+    {% for scope, description in scopes %}
+      <li>{{ description }}<br><code>{{ scope }}</code></li>
+    {% endfor %}
+  </ul>
+
+  <div class="lab">
+    <b>After you click Allow:</b> your browser is sent to <b>{{ redirect_host }}</b> with a one-time code.
+    {% if loopback %}<br><span class="warn">⚠ This is a loopback address — any program on this computer could be listening there. Only continue if you just started the sign-in from Claude Code.</span>{% endif %}
+    <dl>
+      <dt>redirect</dt><dd>{{ flow.redirect_uri }}</dd>
+      <dt>token for</dt><dd>{{ flow.resource }}</dd>
+      <dt>flow</dt><dd>{{ flow.flow_id }}</dd>
+    </dl>
+  </div>
+
+  <form method="post" action="/authorize/consent">
+    <input type="hidden" name="flow_id" value="{{ flow.flow_id }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="row">
+      <button class="btn ghost" type="submit" name="decision" value="deny">Deny</button>
+      <button class="btn primary" type="submit" name="decision" value="allow">Allow</button>
+    </div>
+  </form>
+{% endblock %}

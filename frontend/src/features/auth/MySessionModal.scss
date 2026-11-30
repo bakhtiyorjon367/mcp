@@ -1,0 +1,18 @@
+.my-session {
+  display: grid;
+  gap: 22px;
+
+  section {
+    display: grid;
+    gap: 8px;
+  }
+
+  h4 {
+    font-size: var(--fs-md);
+    font-weight: 650;
+  }
+
+  section > .muted {
+    font-size: var(--fs-sm);
+  }
+}

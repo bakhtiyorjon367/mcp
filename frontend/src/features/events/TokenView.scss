@@ -1,0 +1,139 @@
+.token-view {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+
+  & + & {
+    margin-top: 8px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border);
+  }
+}
+
+.token-view__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+
+  h4 {
+    margin-right: 4px;
+    font-size: var(--fs-md);
+    font-weight: 650;
+  }
+}
+
+.token-view__raw {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-sunken);
+
+  code {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    color: var(--text-muted);
+  }
+}
+
+.token-view__tables {
+  display: grid;
+  gap: 14px;
+}
+
+.claims {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.claims__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+
+  th,
+  td {
+    padding: 6px 0;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  th {
+    width: 38%;
+    padding-right: 12px;
+    font-weight: 500;
+
+    code {
+      font-weight: 650;
+      color: var(--text);
+    }
+  }
+
+  td {
+    overflow-wrap: anywhere;
+  }
+
+  tr + tr > * {
+    border-top: 1px solid var(--border);
+  }
+}
+
+.claims__info {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+
+.claim-amr {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.token-view__checks {
+  display: grid;
+  gap: 6px;
+
+  ul {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--fs-sm);
+  }
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    padding: 5px 8px;
+    border-radius: var(--r-xs);
+    background: var(--k-ok-soft);
+
+    &.is-bad {
+      background: var(--k-error-soft);
+    }
+  }
+}
+
+.token-view__mark {
+  width: 14px;
+  font-weight: 800;
+  color: var(--k-ok-text);
+
+  .is-bad & {
+    color: var(--k-error-text);
+  }
+}

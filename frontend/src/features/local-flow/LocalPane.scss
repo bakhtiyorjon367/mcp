@@ -1,0 +1,42 @@
+@use '../../styles/mixins' as m;
+
+.local {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 100%;
+  padding: 16px 18px 20px;
+
+  @include m.phone {
+    padding: 12px 12px 18px;
+  }
+}
+
+.local__diagram {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.local__caption {
+  min-height: 2.6em;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.local__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.local__progress {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}

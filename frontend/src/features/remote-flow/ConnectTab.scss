@@ -1,0 +1,132 @@
+.connect {
+  display: grid;
+  gap: 16px;
+
+  h4 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-md);
+    font-weight: 650;
+  }
+
+  ol {
+    margin: 0;
+    padding-left: 20px;
+    font-size: var(--fs-sm);
+  }
+
+  p {
+    font-size: var(--fs-sm);
+  }
+}
+
+.connect__url {
+  display: grid;
+  gap: 6px;
+}
+
+.connect__url-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+
+  code {
+    flex: 1;
+    min-width: 0;
+    color: var(--text);
+    font-size: var(--fs-lg);
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+}
+
+.connect__cards {
+  display: grid;
+  gap: 10px;
+}
+
+@container (min-width: 620px) {
+  .connect__cards {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.connect__card {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+
+  svg {
+    color: var(--text-muted);
+  }
+}
+
+.connect__cmd {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--inverse);
+  color: var(--on-inverse);
+
+  code {
+    flex: 1;
+    min-width: 0;
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+  }
+}
+
+.connect__mode {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+
+.connect__admin {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md);
+}
+
+.setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.setting__label {
+  display: grid;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+
+  .faint {
+    font-size: var(--fs-xs);
+    font-weight: 400;
+  }
+}
+
+.seg__spinner {
+  align-self: center;
+  margin: 0 6px;
+}

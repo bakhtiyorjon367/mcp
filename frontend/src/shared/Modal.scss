@@ -1,0 +1,102 @@
+@use '../styles/mixins' as m;
+
+// The <dialog> covers the whole viewport; the visible box is .modal__panel.
+// Clicks that land on the dialog itself (outside the panel) are backdrop clicks.
+.modal {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 24px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  overflow: auto;
+
+  &[open] {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  &::backdrop {
+    // Fallback for browsers where ::backdrop doesn't inherit custom properties.
+    background: var(--backdrop, rgba(15, 18, 22, 0.5));
+  }
+
+  @include m.phone {
+    padding: 12px 8px;
+  }
+}
+
+.modal__panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: calc(100dvh - 48px);
+  margin: auto 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+
+  @include m.phone {
+    max-height: calc(100dvh - 24px);
+  }
+}
+
+.modal--sm .modal__panel {
+  max-width: 440px;
+}
+
+.modal--md .modal__panel {
+  max-width: 660px;
+}
+
+.modal--lg .modal__panel {
+  max-width: 880px;
+}
+
+.modal--xl .modal__panel {
+  max-width: 1080px;
+}
+
+.modal__header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 14px 12px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal__titles {
+  flex: 1;
+  min-width: 0;
+  padding-top: 4px;
+}
+
+.modal__title {
+  font-size: var(--fs-lg);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.modal__subtitle {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.modal__body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 18px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+
+  @include m.phone {
+    padding: 14px 14px 18px;
+  }
+}

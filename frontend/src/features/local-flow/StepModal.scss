@@ -1,0 +1,27 @@
+.step-modal {
+  display: grid;
+  gap: 14px;
+}
+
+.step-modal__nav {
+  display: flex;
+  gap: 2px;
+
+  .icon-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+}
+
+.step-modal__foot {
+  font-size: var(--fs-xs);
+}
+
+.step-modal__phase {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}

@@ -1,0 +1,407 @@
+// Triangle diagram. Sizes below are SVG user units (the viewBox scales them).
+
+.tri {
+  position: relative;
+  // Fit the pane, cap the size, and keep it on screen on short laptop displays.
+  width: min(100%, 640px, calc((100dvh - 210px) * var(--ar, 1.11)));
+  min-width: min(100%, 300px);
+  margin: 0 auto;
+}
+
+.tri__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+// ---- Frames: a box around cards that are parts of one server ----
+.tri__frame-box {
+  fill: var(--surface-2);
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+  stroke-dasharray: 7 5;
+}
+
+.tri__frame-label,
+.tri__frame-sub {
+  fill: var(--text-faint);
+  text-anchor: end;
+  pointer-events: none;
+}
+
+.tri__frame-label {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.tri__frame-sub {
+  font-size: 10px;
+}
+
+// ---- Nodes ----
+.tri__node {
+  outline: none;
+  transition: opacity 0.25s;
+
+  &[role='button'] {
+    cursor: pointer;
+  }
+
+  &[data-shadowed] {
+    opacity: 0.36;
+
+    .tri__node-card {
+      stroke-dasharray: 5 4;
+    }
+  }
+}
+
+.tri__node-card {
+  fill: var(--node-fill);
+  stroke: var(--node-stroke);
+  stroke-width: 1.2;
+  transition: stroke 0.2s;
+}
+
+.tri__node-ring,
+.tri__node-halo {
+  fill: none;
+  stroke: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+
+.tri__node-ring {
+  stroke-width: 2.5;
+}
+
+.tri__node-halo {
+  stroke-width: 8;
+}
+
+.tri__node[data-touch] {
+  .tri__node-ring {
+    opacity: 0.95;
+  }
+
+  .tri__node-halo {
+    opacity: 0.18;
+  }
+}
+
+.tri__node[role='button']:hover .tri__node-card {
+  stroke: var(--text-faint);
+}
+
+.tri__node:focus-visible .tri__node-card {
+  stroke: var(--focus);
+  stroke-width: 2.5;
+}
+
+.tri__node-icon {
+  color: var(--text-muted);
+}
+
+.tri__node-title {
+  fill: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+
+  &.is-small {
+    font-size: 12.5px;
+  }
+
+  &.is-compact {
+    font-size: 19px;
+  }
+}
+
+.tri__node-sub {
+  fill: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.tri__node-badge {
+  rect {
+    fill: var(--accent);
+  }
+
+  text {
+    fill: var(--on-accent);
+    font-size: 10px;
+    font-weight: 700;
+  }
+}
+
+// ---- Lanes ----
+.tri__lane {
+  cursor: pointer;
+  outline: none;
+  transition: opacity 0.2s;
+
+  &.is-dim {
+    opacity: 0.45;
+  }
+
+  &.is-active,
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+  }
+}
+
+.tri__lane-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  stroke-linecap: round;
+  pointer-events: stroke;
+}
+
+.tri__lane-line {
+  fill: none;
+  stroke: var(--lane);
+  stroke-width: 1.6;
+  pointer-events: none;
+  transition:
+    stroke 0.15s,
+    stroke-width 0.15s;
+}
+
+.tri__lane.is-ghost .tri__lane-line {
+  stroke-dasharray: 5 5;
+}
+
+.tri__lane:hover .tri__lane-line {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+
+.tri__lane:focus-visible .tri__lane-line {
+  stroke: var(--focus);
+  stroke-width: 3;
+}
+
+.tri__lane.is-active .tri__lane-line {
+  stroke: var(--tone);
+  stroke-width: 2.8;
+}
+
+.tri__lane.is-ghost-hop .tri__lane-line {
+  stroke: var(--k-ghost);
+}
+
+.tri__arrow {
+  fill: var(--tone);
+
+  &.arrow-idle {
+    fill: var(--lane);
+  }
+
+  &.arrow-hover {
+    fill: var(--accent);
+  }
+
+  &.arrow-ghost {
+    fill: var(--k-ghost);
+  }
+}
+
+.tri__bubble {
+  pointer-events: none;
+
+  circle {
+    fill: var(--surface);
+    stroke: var(--border-strong);
+    stroke-width: 1.2;
+  }
+
+  text {
+    fill: var(--text-muted);
+    font-size: 9.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+// ---- Labels, links, chips ----
+.tri__edge-label,
+.tri__link-label {
+  fill: var(--text-faint);
+  font-size: 10.5px;
+  pointer-events: none;
+
+  &.is-dim {
+    opacity: 0.7;
+  }
+}
+
+.tri__link {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.4;
+  pointer-events: none;
+
+  &.is-dotted {
+    stroke-dasharray: 1.5 5;
+    stroke-linecap: round;
+  }
+
+  &.is-dashed {
+    stroke-dasharray: 6 5;
+  }
+}
+
+.tri__link-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+
+.tri__link-group {
+  cursor: pointer;
+  outline: none;
+
+  &:hover .tri__link,
+  &:focus-visible .tri__link {
+    stroke: var(--accent);
+  }
+
+  &:hover .tri__link-label,
+  &:focus-visible .tri__link-label {
+    fill: var(--accent-text);
+  }
+}
+
+.tri__chip {
+  cursor: pointer;
+  outline: none;
+
+  rect {
+    fill: var(--surface);
+    stroke: var(--border-strong);
+    stroke-width: 1;
+  }
+
+  text {
+    fill: var(--text-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  &.is-danger {
+    rect {
+      stroke: var(--k-error);
+      stroke-dasharray: 3 2;
+    }
+
+    text {
+      fill: var(--k-error-text);
+    }
+  }
+
+  &:hover rect {
+    stroke: var(--accent);
+    stroke-dasharray: none;
+  }
+
+  &:focus-visible rect {
+    stroke: var(--focus);
+    stroke-width: 2;
+    stroke-dasharray: none;
+  }
+}
+
+// ---- Packet ----
+.tri__packet {
+  display: none;
+  pointer-events: none;
+
+  &[data-show] {
+    display: inline;
+  }
+
+  circle {
+    fill: var(--tone);
+    stroke: var(--surface);
+    stroke-width: 2.5;
+  }
+
+  text {
+    fill: var(--tone-text);
+    font-size: 11px;
+    font-weight: 650;
+    paint-order: stroke;
+    stroke: var(--bg);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+  }
+
+  &.is-ghost {
+    circle {
+      fill: var(--surface);
+      stroke: var(--k-ghost);
+      stroke-width: 2;
+      stroke-dasharray: 3 2;
+    }
+
+    text {
+      fill: var(--k-ghost-text);
+      font-style: italic;
+      font-weight: 500;
+    }
+  }
+}
+
+// ---- Tooltip (HTML, positioned over the SVG) ----
+.tri__tip {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: 250px;
+  padding: 6px 9px;
+  border-radius: var(--r-sm);
+  background: var(--inverse);
+  color: var(--on-inverse);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  box-shadow: var(--shadow-2);
+  pointer-events: none;
+
+  strong {
+    font-size: var(--fs-sm);
+    font-weight: 650;
+  }
+
+  span {
+    opacity: 0.85;
+  }
+}
+
+// ---- Narrow layout: the SVG is scaled down, so small text is drawn bigger ----
+.tri[data-compact] {
+  .tri__chip text {
+    font-size: 15px;
+  }
+
+  .tri__bubble text {
+    font-size: 13px;
+  }
+
+  .tri__node-badge text {
+    font-size: 14px;
+  }
+
+  .tri__packet text {
+    font-size: 15px;
+  }
+}

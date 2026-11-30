@@ -1,0 +1,22 @@
+// Shared breakpoints. No CSS output — safe to @use from any component stylesheet.
+
+$stack: 900px; // below this the two panes stack vertically
+$phone: 560px; // compact header, tighter paddings
+
+@mixin stacked {
+  @media (max-width: #{$stack - 1px}) {
+    @content;
+  }
+}
+
+@mixin wide {
+  @media (min-width: $stack) {
+    @content;
+  }
+}
+
+@mixin phone {
+  @media (max-width: #{$phone - 1px}) {
+    @content;
+  }
+}
