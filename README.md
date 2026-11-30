@@ -24,7 +24,11 @@ It plays three roles at once and records every request it receives:
 
 ## How authentication works here
 
-* **Two ways to sign in, one kind of token.** The sign-in page offers a password (5 sample users) or
+* **Only registered users can sign in.** An admin adds each person first (Users panel: login, name, email,
+  password). Signing in never creates an account, not even with Google. The first time someone uses
+  **Continue with Google**, their Google account's *verified* email must match a registered user. Their Google `sub`
+  (a permanent account id) is then saved, and later sign-ins are matched by `sub`. Strangers are refused.
+* **Two ways to sign in, one kind of token.** The sign-in page offers the login and password, or
   **Continue with Google** (OpenID Connect). Google only proves *who you are*; this server then issues its **own**
   RS256 JWT. Every token the app sees — MCP access tokens, the dashboard session cookie, OIDC ID tokens — is checked
   by one function, `inspect_token()` in `app/tokens.py`. It can verify Google's ID tokens as well, because Google
@@ -125,7 +129,8 @@ answers with a 404 that names the right URL, and the live log shows it as *sent 
 
 Google Cloud Console → APIs & Services → Credentials → *Create OAuth client ID* → **Web application**.
 Authorized redirect URI: `https://chuncheon.uz/oauth/google/callback`. Put the ID and secret in the server's `.env`
-(`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), and optionally your Gmail in `ADMIN_EMAILS`, then `pm2 restart mcp-auth-lab`.
+(`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), then `pm2 restart mcp-auth-lab`. Add the people who may use it in the
+Users panel; each one's Google account links on their first Google sign-in.
 
 ## Notes
 

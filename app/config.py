@@ -60,9 +60,7 @@ class Config:
     # Google OpenID Connect (optional). Redirect URI to register: {PUBLIC_BASE_URL}/oauth/google/callback
     google_client_id: str = field(default_factory=lambda: _str("GOOGLE_CLIENT_ID"))
     google_client_secret: str = field(default_factory=lambda: _str("GOOGLE_CLIENT_SECRET"))
-    google_allowed_emails: list[str] = field(default_factory=lambda: [e.lower() for e in _list("GOOGLE_ALLOWED_EMAILS")])
-    google_allowed_domains: list[str] = field(default_factory=lambda: [d.lower() for d in _list("GOOGLE_ALLOWED_DOMAINS")])
-    admin_emails: list[str] = field(default_factory=lambda: [e.lower() for e in _list("ADMIN_EMAILS")])
+    # Who may sign in is decided by the user records in MongoDB (admins add users first) — not by env lists.
 
     # Sample users (seeded once; existing passwords are never overwritten)
     seed_admin_password: str = field(default_factory=lambda: _str("SEED_ADMIN_PASSWORD", "admin-change-me"))

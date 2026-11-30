@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .config import (ALLOWED_EXTENSIONS, ANTHROPIC_EGRESS_RANGES, LEGACY_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSIONS,
                      config)
-from .db import user_public, user_ref, utcnow
+from .db import UserError, create_user, update_user, user_public, user_ref, utcnow
 from .deps import browser_session, load_user, origin_of, rt, settings_now
 from .events import iso, openai_ranges_info
 from .files import FileError, delete_file, file_info, find_file, list_files, quota, read_text, save_file
@@ -461,6 +461,165 @@ async def delete_session(request: Request, handle: str):
             "401 on their next MCP call and have to sign in again.",
         ],
     })
+    return body
+
+
+# ---------------------------------------------------------------- users (admins): who may sign in at all
+
+async def _admin(request: Request) -> tuple[dict | None, JSONResponse | None]:
+    user, _ = await viewer(request)
+    if not user:
+        return None, err(401, "not_authenticated", "Sign in first.")
+    if user.get("role") != "admin":
+        return user, err(403, "forbidden", "Only admins can manage users.")
+    return user, None
+
+
+async def _body(request: Request) -> dict:
+    try:
+        data = await request.json()
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def _user_event(request: Request, admin: dict, target: dict | None, step: str, title: str, summary: str,
+                      status: int, body: dict, notes: list[str]) -> None:
+    await rt().hub.publish({
+        "kind": "dashboard", "step": step, "from": "dashboard", "to": "oauth", "title": title,
+        "summary": f"{status} · {admin['username']} · {summary}", "status": status,
+        "user": user_ref(target) if target else None, "origin": origin_of(request),
+        "request": {"method": request.method, "url": str(request.url), "headers": {}, "body": None},
+        "response": {"status": status, "headers": {}, "body": body}, "notes": notes,
+    })
+
+
+@router.get("/users")
+async def users_list(request: Request):
+    admin, denied = await _admin(request)
+    if denied:
+        return denied
+    files: dict[str, int] = {}
+    async for f in rt().db.files_meta.find({}, {"metadata.owner_id": 1}):
+        owner = (f.get("metadata") or {}).get("owner_id")
+        files[owner] = files.get(owner, 0) + 1
+    users = []
+    async for u in rt().db.users.find({}).sort("created_at", 1):
+        public = user_public(u)
+        me = public["id"] == str(admin["_id"])
+        users.append({
+            **public, "files": files.get(public["id"], 0), "self": me,
+            "editable": me or u.get("role") != "admin", "deletable": not me and u.get("role") != "admin",
+            "google_linked_at": u["google_linked_at"].isoformat() if u.get("google_linked_at") else None,
+        })
+    return {"users": users, "notes": [
+        "Only these accounts can sign in: with their login and password, or with Google.",
+        "Google: the first sign-in must come from a Google account whose verified email matches the user's email — "
+        "then Google's sub (a permanent account id) is saved, and later sign-ins are matched by sub.",
+        "Changing a user's email unlinks Google, so their next Google sign-in has to match the new address.",
+    ]}
+
+
+@router.post("/users")
+async def users_create(request: Request):
+    admin, denied = await _admin(request)
+    if denied:
+        return denied
+    body = await _body(request)
+    try:
+        user = await create_user(rt().db, username=str(body.get("username", "")), name=str(body.get("name", "")),
+                                 email=str(body.get("email", "")), password=str(body.get("password", "")),
+                                 role=str(body.get("role") or "user"))
+    except UserError as exc:
+        return err(exc.status, exc.code, exc.detail)
+    public = user_public(user)
+    await _user_event(request, admin, user, "dashboard.user_created", f"User added · {user['username']}",
+                      f"added {user['username']} <{user['email']}>", 201, {"user": public}, [
+                          f"{user['username']} can now sign in with their password.",
+                          f"Their first Google sign-in must use {user['email']}; after that Google's sub is saved.",
+                      ])
+    return JSONResponse({"user": public}, status_code=201)
+
+
+@router.patch("/users/{user_id}")
+async def users_update(request: Request, user_id: str):
+    admin, denied = await _admin(request)
+    if denied:
+        return denied
+    target = await load_user(user_id)
+    if not target:
+        return err(404, "not_found", "No such user.")
+    me = target["_id"] == admin["_id"]
+    if target.get("role") == "admin" and not me:
+        return err(403, "forbidden", "Other admins can't be changed here.")
+    body = await _body(request)
+    role = body.get("role")
+    if me and role not in (None, "admin"):
+        return err(403, "forbidden", "You can't remove your own admin role.")
+    try:
+        updated = await update_user(rt().db, target, name=body.get("name"), email=body.get("email"),
+                                    password=body.get("password") or None, role=role)
+    except UserError as exc:
+        return err(exc.status, exc.code, exc.detail)
+    changed = [k for k in ("name", "email", "role") if body.get(k) is not None and updated.get(k) != target.get(k)]
+    if body.get("password"):
+        changed.append("password")
+    unlinked = bool(target.get("google_sub")) and not updated.get("google_sub")
+    public = user_public(updated)
+    await _user_event(request, admin, updated, "dashboard.user_updated", f"User changed · {updated['username']}",
+                      f"changed {', '.join(changed) or 'nothing'} for {updated['username']}", 200, {"user": public}, [
+                          f"Changed: {', '.join(changed) or 'nothing'}.",
+                          *(["The email changed, so the Google link was removed: the next Google sign-in must "
+                             "match the new address."] if unlinked else []),
+                      ])
+    return {"user": public, "google_unlinked": unlinked}
+
+
+@router.delete("/users/{user_id}")
+async def users_delete(request: Request, user_id: str):
+    admin, denied = await _admin(request)
+    if denied:
+        return denied
+    target = await load_user(user_id)
+    if not target:
+        return err(404, "not_found", "No such user.")
+    if target["_id"] == admin["_id"] or target.get("role") == "admin":
+        return err(403, "forbidden", "Admins can't be deleted here.")
+    runtime = rt()
+    mem = runtime.mem
+    uid = str(target["_id"])
+    # signed out everywhere: browser sessions (and their live dashboards), legacy MCP sessions, pending codes
+    sids = [s.sid for s in mem.browser_sessions.values() if s.user_id == uid]
+    for sid in sids:
+        mem.browser_sessions.pop(sid, None)
+        mem.revoked_sids[sid] = time.time() + 3600
+        runtime.hub.end_session(sid)
+    for key in [k for k, m in mem.mcp_sessions.items() if m.user_id == uid]:
+        del mem.mcp_sessions[key]
+    for key in [k for k, c in mem.codes.items() if c.user_id == uid]:
+        del mem.codes[key]
+    # app connections: no more refreshes, and in-date access tokens are refused
+    grants = [g async for g in runtime.db.refresh_tokens.find({"user_id": uid})]
+    for g in grants:
+        if g.get("access_jti") and (g.get("access_exp") or 0) > time.time():
+            mem.revoked_jtis[g["access_jti"]] = g["access_exp"]
+    await runtime.db.refresh_tokens.update_many(
+        {"user_id": uid, "status": {"$in": ["active", "rotated"]}},
+        {"$set": {"status": "revoked", "revoked_at": utcnow(), "revoked_reason": "user deleted by an admin"}})
+    connections = len({g["family_id"] for g in grants if g.get("status") == "active"})
+    files = 0
+    async for f in runtime.db.files_meta.find({"metadata.owner_id": uid}, {"_id": 1}):
+        files += await delete_file(runtime.db, uid, str(f["_id"]))
+    await runtime.db.users.delete_one({"_id": target["_id"]})
+    body = {"deleted": True, "username": target["username"], "sessions_ended": len(sids),
+            "connections_revoked": connections, "files_deleted": files}
+    await _user_event(request, admin, target, "dashboard.user_deleted", f"User deleted · {target['username']}",
+                      f"deleted {target['username']}", 200, body, [
+                          f"{target['username']} can't sign in any more — with a password or with Google.",
+                          f"{len(sids)} browser session(s) ended and {connections} app connection(s) revoked; "
+                          "their access tokens stop working at once (the user they name no longer exists).",
+                          f"{files} file(s) deleted.",
+                      ])
     return body
 
 

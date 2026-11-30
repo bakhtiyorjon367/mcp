@@ -17,7 +17,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from .config import config
-from .db import find_or_create_google_user, user_ref
+from .db import match_google_user, user_ref
 from .deps import rt
 from .events import iso, lab, shrink
 from .oauth import _error_page, _safe_next, start_browser_session
@@ -135,14 +135,26 @@ async def google_callback(request: Request, code: str = "", state: str = "", err
         return _error_page(request, "Google sign-in failed", str(problem))
 
     email = (claims.get("email") or "").lower()
-    domain = email.split("@")[-1]
-    if (config.google_allowed_emails or config.google_allowed_domains) and \
-            email not in config.google_allowed_emails and domain not in config.google_allowed_domains:
-        ann["notes"] = [f"{email} is not on GOOGLE_ALLOWED_EMAILS / GOOGLE_ALLOWED_DOMAINS."]
+    # Only people an admin registered may sign in: Google proves who they are, the user list decides if they may.
+    user, how = await match_google_user(runtime.db, claims)
+    if not user:
+        host = config.public_base_url.split("//", 1)[-1]
+        reasons = {
+            "not_registered": ("This Google account isn't registered",
+                               f"{email} isn't a user on {host}. Ask the admin to add it, then sign in again."),
+            "linked_elsewhere": ("This email is linked to another Google account",
+                                 f"{email} is registered, but a different Google account was linked to it first."),
+            "unverified": ("Google hasn't verified this email", f"{email} isn't verified by Google, so it can't be matched."),
+        }
+        title, detail = reasons.get(how, ("Google sign-in refused", how))
+        ann.update(summary=f"403 · {email} · {title.lower()}", notes=[
+            f"Google says this is {claims.get('name')} <{email}> (sub {claims.get('sub')}) — but that isn't enough here.",
+            "Only users an admin registered can sign in. The first Google sign-in must match a registered, "
+            "Google-verified email; from then on the account is matched by Google's sub.",
+            f"Refused: {detail}",
+        ])
         await runtime.hub.publish(token_event)
-        return _error_page(request, "This Google account isn't allowed", f"{email} is not on this lab's allowlist.", 403)
-
-    user = await find_or_create_google_user(runtime.db, config, claims)
+        return _error_page(request, title, detail, 403)
     target = f"/authorize/consent?flow={flow.flow_id}" if flow else gs.next_url
     response = RedirectResponse(target, 303)
     session = start_browser_session(request, response, user, "google", google_id_token=id_token)
@@ -150,7 +162,10 @@ async def google_callback(request: Request, code: str = "", state: str = "", err
     await runtime.hub.publish({**token_event, "user": uref})
     ann.update(user=uref, issued={"id_token": id_info}, summary=f"303 · {user['username']} signed in with Google", notes=[
         f"Google says this is {claims.get('name')} <{email}> (sub {claims.get('sub')}).",
-        f"Mapped to local user '{user['username']}' (created on first Google sign-in).",
+        (f"Matched registered user '{user['username']}' by Google's sub, saved at their first Google sign-in."
+         if how == "sub" else
+         f"First Google sign-in for '{user['username']}': matched by verified email, and Google's sub is saved — "
+         "from now on this account is recognised by sub, even if the Gmail address changes."),
         f"New browser session {session.sid[:8]}… — from here on it looks exactly like a password sign-in, "
         "except the tokens we mint carry amr=['fed'] and idp=accounts.google.com.",
     ])

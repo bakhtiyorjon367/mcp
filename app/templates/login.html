@@ -41,5 +41,6 @@
   {% else %}
     <a class="btn ghost" aria-disabled="true" title="Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the server">Continue with Google (not configured)</a>
   {% endif %}
-  <p class="muted" style="margin-top:16px">Sample accounts: {{ sample_users | join(', ') }} — passwords are in the server's <code>.env</code>.</p>
+  <p class="muted" style="margin-top:16px">Only accounts the admin registered can sign in — with their login and password, or with Google if the Google account's email matches.</p>
+  <p class="muted">Sample accounts: {{ sample_users | join(', ') }} — passwords are in the server's <code>.env</code>.</p>
 {% endblock %}

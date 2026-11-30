@@ -19,18 +19,20 @@ import { LaneModal } from './LaneModal';
 import { buildLaneIndex, GHOST_LANES, hopsForEvent, laneInfo, POS, SERVER_FRAME, VIEW } from './remoteDiagram';
 import { buildSampleFlow, type SampleVariant } from './sampleFlows';
 import { SessionsTab } from './SessionsTab';
+import { UsersTab } from './UsersTab';
 import './RemotePane.scss';
 
 // Right pane: the live view of chuncheon.uz — every captured request animates on the triangle.
 // (When the pane is collapsed the player keeps running "headless", so replays and counts continue.)
 
-type Panel = 'log' | 'sessions' | 'clients' | 'connect';
+type Panel = 'log' | 'sessions' | 'clients' | 'users' | 'connect';
 
 // Everything except the diagram lives in modals — the pane itself is just the live triangle.
 const PANELS: { id: Panel; label: string; subtitle: string }[] = [
   { id: 'log', label: 'Live log', subtitle: 'Requests since you opened this page, newest first — streamed live; a reload starts empty' },
   { id: 'sessions', label: 'Sessions', subtitle: 'What this server is holding in memory right now' },
   { id: 'clients', label: 'Clients', subtitle: 'Apps that registered (DCR) or identified themselves (CIMD)' },
+  { id: 'users', label: 'Users', subtitle: 'Who may sign in — admins add people here first; Google only links to them' },
   { id: 'connect', label: 'Connect', subtitle: 'Add this server to Claude (Desktop, claude.ai, mobile, Claude Code) or ChatGPT' },
 ];
 
@@ -401,7 +403,7 @@ export function RemotePane() {
       </div>
 
       <div className="remote__toolbar" role="toolbar" aria-label="Server views">
-        {PANELS.map((p) => (
+        {PANELS.filter((p) => p.id !== 'users' || admin).map((p) => (
           <button key={p.id} type="button" className="btn btn--sm" onClick={() => setDialog({ type: 'panel', panel: p.id })}>
             {p.label}
             {p.id === 'log' && rows.length > 0 && <span className="remote__count">{rows.length}</span>}
@@ -439,6 +441,7 @@ export function RemotePane() {
           )}
           {dialog.panel === 'sessions' && <SessionsTab signedIn={signedIn} refreshKey={refreshKey} />}
           {dialog.panel === 'clients' && <ClientsTab signedIn={signedIn} refreshKey={refreshKey} />}
+          {dialog.panel === 'users' && admin && <UsersTab refreshKey={refreshKey} />}
           {dialog.panel === 'connect' && <ConnectTab config={config} isAdmin={admin} />}
         </Modal>
       )}

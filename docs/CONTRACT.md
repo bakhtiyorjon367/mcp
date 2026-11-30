@@ -156,6 +156,10 @@ export interface Quota { used_bytes: number; limit_bytes: number; count: number;
 | `GET /api/events/stream` | cookie | SSE (see §3); `401` when signed out |
 | `GET /api/sessions` | cookie | see below |
 | `DELETE /api/sessions/{handle}` | admin | ends another (non-admin) user's browser session: also revokes the refresh tokens issued through it and refuses access tokens with its `sid`; `403` for admin sessions |
+| `GET /api/users` | admin | `{ users: LabUser[], notes }` — who may sign in (`LabUser` = `MeUser` + `google_linked`, `has_password`, `files`, `self`, `editable`, `deletable`) |
+| `POST /api/users` | admin | `{username, name, email, password, role}` → `201 { user }`; `409` login or email taken, `400` invalid |
+| `PATCH /api/users/{id}` | admin | any of `{name, email, password, role}` → `{ user, google_unlinked }`; a new email unlinks Google; other admins and your own role are off limits (`403`) |
+| `DELETE /api/users/{id}` | admin | signs the user out everywhere, revokes their app connections, deletes their files and the account; `403` for admins |
 | `DELETE /api/connections/{family}` | admin | revokes one app connection (refresh-token family) and its in-date access tokens; `403` for admin connections |
 | `GET /api/clients` | cookie | `{ clients: OAuthClientInfo[] }` |
 | `POST /api/decode` | none | body `{ token: string }` → `TokenInspection` |
@@ -250,7 +254,7 @@ triggered them (seq order = completion order).
 | `mcp.auth_probe` | mcp | anthropic→mcp | empty `POST /mcp` without a token (ChatGPT's "does this need sign-in?" probe) → 401 + `WWW-Authenticate` |
 | `mcp.redirected_post` | mcp | anthropic→mcp | `GET /mcp` carrying `Mcp-Method`/JSON headers: a POST a 301 turned into a GET (URL used http:// or www.) → 405 |
 | `mcp.wrong_url` | mcp | anthropic→mcp | `POST /` — the client was given the bare domain; 404 JSON-RPC error naming the `/mcp` URL |
-| `dashboard.*` | dashboard | dashboard→mcp | uploads, deletes, sign-in/out, `dashboard.session_deleted`, `dashboard.connection_revoked` — listed, never animated |
+| `dashboard.*` | dashboard | dashboard→mcp | uploads, deletes, sign-in/out, `dashboard.session_deleted`, `dashboard.connection_revoked`, `dashboard.user_created/updated/deleted` — listed, never animated |
 
 Hops the server can't observe and the frontend should draw as **ghost** (dashed) hops:
 

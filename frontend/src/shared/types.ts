@@ -97,6 +97,15 @@ export interface PublicConfig {
   settings: Settings;
 }
 
+// GET /api/users (admins) — who may sign in at all
+export interface LabUser {
+  id: string; username: string; name: string; email: string | null; role: "admin" | "user";
+  avatar_url: string | null; providers: string[]; created_at: string | null;
+  google_linked: boolean; google_linked_at: string | null; has_password: boolean;
+  files: number; self: boolean; editable: boolean; deletable: boolean;
+}
+export interface UsersResponse { users: LabUser[]; notes: string[] }
+
 export interface MeUser {
   id: string; username: string; name: string; email: string | null;
   role: "admin" | "user"; avatar_url: string | null; providers: string[]; created_at: string;

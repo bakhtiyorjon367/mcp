@@ -391,6 +391,75 @@ def test_admin_revokes_a_connection(base):
     assert status[jisoo["family"]] == "revoked" and status[own["family"]] == "active"
 
 
+def test_google_sign_in_only_links_registered_users():
+    """Google proves who someone is; the user list decides whether they may sign in (no auto-created accounts)."""
+    import dataclasses
+    from app.config import Config
+    from app.db import Database, create_user, email_key, match_google_user
+
+    assert email_key("Jane.Doe+lab@GoogleMail.com") == email_key("janedoe@gmail.com")
+    assert email_key("a.b@example.com") != email_key("ab@example.com")          # dots only matter outside Gmail
+    cfg = dataclasses.replace(Config(), mongo_db="mcp_auth_lab_unit")
+
+    async def scenario():
+        db = Database(cfg)
+        await db.client.drop_database(cfg.mongo_db)
+        await db.init(cfg)
+        await create_user(db, username="jane.doe", name="Jane", email="jane.doe@gmail.com", password="x" * 8)
+        stranger = {"sub": "g-0", "email": "stranger@gmail.com", "email_verified": True}
+        assert await match_google_user(db, stranger) == (None, "not_registered")
+        user, how = await match_google_user(db, {"sub": "g-1", "email": "JaneDoe@gmail.com", "email_verified": True})
+        assert how == "email" and user["username"] == "jane.doe" and user["google_sub"] == "g-1"
+        user, how = await match_google_user(db, {"sub": "g-1", "email": "new.address@gmail.com", "email_verified": True})
+        assert how == "sub" and user["username"] == "jane.doe"                # later: matched by sub alone
+        impostor = {"sub": "g-2", "email": "jane.doe@gmail.com", "email_verified": True}
+        assert await match_google_user(db, impostor) == (None, "linked_elsewhere")
+        unverified = {"sub": "g-3", "email": "jane.doe@gmail.com", "email_verified": False}
+        assert await match_google_user(db, unverified) == (None, "unverified")
+        await db.client.drop_database(cfg.mongo_db)
+        await db.close()
+
+    asyncio.run(scenario())
+
+
+def test_admin_manages_users(base):
+    """Admins register people first; only registered users can sign in."""
+    def login(username: str, password: str) -> tuple[int, httpx.Client]:
+        client = httpx.Client(base_url=base, follow_redirects=False)
+        client.cookies.set("lab_csrf", "u-csrf")
+        r = client.post("/login", data={"csrf": "u-csrf", "next": "/", "username": username, "password": password})
+        return r.status_code, client
+
+    admin = admin_browser(base)
+    new = {"username": "newbie", "name": "New Bie", "email": "New.Bie@example.com", "password": "newbie-pass-1"}
+    r = admin.post("/api/users", json=new)
+    assert r.status_code == 201, r.text
+    uid = r.json()["user"]["id"]
+    assert r.json()["user"]["email"] == "new.bie@example.com" and r.json()["user"]["has_password"]
+    assert admin.post("/api/users", json=new).status_code == 409                                  # login taken
+    assert admin.post("/api/users", json={**new, "username": "other"}).status_code == 409          # email taken
+    assert admin.post("/api/users", json={**new, "username": "short", "email": "s@example.com",
+                                          "password": "123"}).status_code == 400                   # weak password
+
+    status, newbie = login("newbie", "newbie-pass-1")
+    assert status == 303
+    assert newbie.get("/api/users").status_code == 403                                              # admins only
+
+    assert admin.patch(f"/api/users/{uid}", json={"password": "changed-pass-2"}).status_code == 200
+    assert login("newbie", "newbie-pass-1")[0] == 401 and login("newbie", "changed-pass-2")[0] == 303
+
+    users = admin.get("/api/users").json()["users"]
+    me = next(u for u in users if u["username"] == "admin")
+    assert me["self"] and not me["deletable"]
+    assert admin.delete(f"/api/users/{me['id']}").status_code == 403                               # never an admin
+    assert admin.patch(f"/api/users/{me['id']}", json={"role": "user"}).status_code == 403         # no self-demotion
+
+    r = admin.delete(f"/api/users/{uid}")
+    assert r.status_code == 200 and r.json()["sessions_ended"] >= 1, r.text
+    assert newbie.get("/api/me").json()["authenticated"] is False                                   # signed out
+    assert login("newbie", "changed-pass-2")[0] == 401                                              # and gone
+
+
 def test_official_sdk_client_both_eras(base):
     """The official MCP Python SDK must interoperate in legacy and modern mode."""
     from mcp import Client
