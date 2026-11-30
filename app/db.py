@@ -138,7 +138,7 @@ def user_ref(user: dict | None, auth_method: str | None = None) -> dict | None:
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,31}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ROLES = ("user", "admin")
-MIN_PASSWORD = 8
+MIN_PASSWORD = 6
 GMAIL_DOMAINS = ("gmail.com", "googlemail.com")
 
 

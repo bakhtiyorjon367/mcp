@@ -439,14 +439,14 @@ def test_admin_manages_users(base):
     assert admin.post("/api/users", json=new).status_code == 409                                  # login taken
     assert admin.post("/api/users", json={**new, "username": "other"}).status_code == 409          # email taken
     assert admin.post("/api/users", json={**new, "username": "short", "email": "s@example.com",
-                                          "password": "123"}).status_code == 400                   # weak password
+                                          "password": "12345"}).status_code == 400                 # under 6 characters
 
     status, newbie = login("newbie", "newbie-pass-1")
     assert status == 303
     assert newbie.get("/api/users").status_code == 403                                              # admins only
 
-    assert admin.patch(f"/api/users/{uid}", json={"password": "changed-pass-2"}).status_code == 200
-    assert login("newbie", "newbie-pass-1")[0] == 401 and login("newbie", "changed-pass-2")[0] == 303
+    assert admin.patch(f"/api/users/{uid}", json={"password": "chg-12"}).status_code == 200          # 6 is enough
+    assert login("newbie", "newbie-pass-1")[0] == 401 and login("newbie", "chg-12")[0] == 303
 
     users = admin.get("/api/users").json()["users"]
     me = next(u for u in users if u["username"] == "admin")

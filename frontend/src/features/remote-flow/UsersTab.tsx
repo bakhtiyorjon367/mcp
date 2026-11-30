@@ -144,9 +144,9 @@ export function UsersTab({ refreshKey }: { refreshKey: unknown }) {
                 value={draft.password}
                 onChange={set('password')}
                 required={form.mode === 'add'}
-                minLength={8}
+                minLength={6}
                 autoComplete="new-password"
-                placeholder={form.mode === 'add' ? 'at least 8 characters' : 'leave empty to keep'}
+                placeholder={form.mode === 'add' ? 'at least 6 characters' : 'leave empty to keep'}
               />
             </label>
             <label>
