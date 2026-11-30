@@ -13,7 +13,7 @@ import type { EventRow } from './live';
 import { TokenView } from './TokenView';
 import './EventDetail.scss';
 
-type Tab = 'overview' | 'request' | 'response' | 'token' | 'raw';
+export type Tab = 'overview' | 'request' | 'response' | 'token' | 'raw';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
@@ -24,11 +24,11 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 /** Everything about one event. Samples carry their payload; live rows load GET /api/events/{id}. */
-export function EventDetail({ row }: { row: EventRow }) {
+export function EventDetail({ row, defaultTab = 'overview' }: { row: EventRow; defaultTab?: Tab }) {
   const remote = useApi<EventFull>(row.full ? null : `/api/events/${encodeURIComponent(row.id)}`);
   const full = row.full ?? remote.data;
   const event = full ?? row;
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>(defaultTab);
   const uid = useId();
   const now = useNow(10_000);
   const tokenCount = full

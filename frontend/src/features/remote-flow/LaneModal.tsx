@@ -89,7 +89,7 @@ export function LaneModal({ laneKey, brand, entries, onClose }: LaneModalProps) 
         selected.role === 'ghost-before' || selected.role === 'ghost-after' ? (
           <GhostDetail entry={selected} onOpenEvent={(row) => setSelected({ row, role: 'request' })} />
         ) : (
-          <EventDetail row={selected.row} />
+          <EventDetail row={selected.row} defaultTab="raw" />
         )
       ) : (
         <div className="lane-modal">
