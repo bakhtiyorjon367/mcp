@@ -21,6 +21,8 @@ export interface Origin {
 }
 
 export interface TokenCheck { name: string; ok: boolean; detail: string }
+export interface ServerCheck { name: string; ok: boolean | null; detail: string } // ok null = a fact, not a pass/fail
+export interface StoredItem { name: string; detail: string }
 
 export interface TokenInspection {
   raw_redacted: string;     // "eyJhbGciOi….eyJpc3MiOi….‹signature redacted, 342 chars›"
@@ -76,6 +78,8 @@ export interface EventFull extends EventSummary {
     id_token?: TokenInspection;
     refresh_token?: string;           // redacted string
   } | null;
+  checks?: ServerCheck[];             // what the server checked for this request, in order (client_id, PKCE, token aud…)
+  stored?: StoredItem[];              // what it created or changed (flow, code, browser session, refresh-token hash…)
   notes: string[];                    // human explanations ("PKCE verified: …", "why 401", …)
 }
 

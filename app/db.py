@@ -22,6 +22,9 @@ from pymongo.errors import DuplicateKeyError
 from .config import Config
 
 
+TEST_RECORD_TTL_DAYS = 30   # how long the `test` collection keeps each sign-in record
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -54,6 +57,7 @@ class Database:
         self.users = self.db["users"]
         self.oauth_clients = self.db["oauth_clients"]
         self.refresh_tokens = self.db["refresh_tokens"]
+        self.auth_test = self.db["test"]          # under-the-hood record of every sign-in (app/auth_test.py)
         self.settings = self.db["settings"]
         self.files = AsyncGridFSBucket(self.db, bucket_name="files")
         self.files_meta = self.db["files.files"]
@@ -66,6 +70,8 @@ class Database:
         await self.refresh_tokens.create_index("token_hash", unique=True)
         await self.refresh_tokens.create_index("family_id")
         await self.refresh_tokens.create_index("expires_at", expireAfterSeconds=0)
+        await self.auth_test.create_index("created_at", expireAfterSeconds=TEST_RECORD_TTL_DAYS * 86400)
+        await self.auth_test.create_index("step5_tokens_issued.refresh_token_family", sparse=True)
         await self.files_meta.create_index([("metadata.owner_id", ASCENDING), ("uploadDate", DESCENDING)])
 
     async def close(self) -> None:

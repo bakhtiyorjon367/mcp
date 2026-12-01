@@ -60,6 +60,17 @@
 .event-detail__notes {
   display: grid;
   gap: 6px;
+  font-size: var(--fs-sm);
+
+  > summary {
+    width: fit-content;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  > .notes {
+    margin-top: 6px;
+  }
 }
 
 .event-detail__kind {

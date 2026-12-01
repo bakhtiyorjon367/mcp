@@ -29,10 +29,11 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from . import auth_test
 from .config import ROOT, SCOPE_DESCRIPTIONS, SCOPE_FILES_READ, config
 from .db import user_ref, utcnow, verify_password
 from .deps import SESSION_COOKIE, browser_session, load_user, origin_of, rt, settings_now, token_revocation
-from .events import CLOUD_KINDS, app_names, iso, lab, redact_headers, shrink
+from .events import CLOUD_KINDS, app_names, check, iso, lab, redact_headers, shrink, stored, token_checks
 from .store import AuthCode, BrowserSession, OAuthFlow
 from .tokens import (canonical_resource, inspect_token, issue_access_token, issue_id_token, issue_session_token,
                      new_id, pkce_s256, redact_secret)
@@ -168,23 +169,31 @@ async def register(request: Request):
         body = await request.json()
         assert isinstance(body, dict)
     except Exception:
+        check(ann, "body", False, "must be a JSON object")
         return JSONResponse({"error": "invalid_client_metadata", "error_description": "Body must be a JSON object"},
                             status_code=400)
     redirect_uris = body.get("redirect_uris")
     if not isinstance(redirect_uris, list) or not redirect_uris or not all(isinstance(u, str) for u in redirect_uris):
+        check(ann, "redirect_uris", False, "must be a non-empty list of strings")
         return JSONResponse({"error": "invalid_redirect_uri", "error_description": "redirect_uris must be a non-empty list"},
                             status_code=400)
     bad = [u for u in redirect_uris if not _valid_redirect_uri(u)]
+    check(ann, "redirect_uris", not bad, f"{len(redirect_uris)} address(es), all https or http://localhost" if not bad
+          else f"not https or localhost: {', '.join(bad)}")
     if bad:
         return JSONResponse({"error": "invalid_redirect_uri",
                              "error_description": f"Only https or http://localhost redirect URIs are allowed: {bad}"},
                             status_code=400)
     grant_types = body.get("grant_types") or ["authorization_code"]
+    check(ann, "grant_types", set(grant_types) <= {"authorization_code", "refresh_token"}, ", ".join(map(str, grant_types)))
     if not set(grant_types) <= {"authorization_code", "refresh_token"}:
         return JSONResponse({"error": "invalid_client_metadata",
                              "error_description": "grant_types may only contain authorization_code and refresh_token"},
                             status_code=400)
     auth_method = body.get("token_endpoint_auth_method") or "client_secret_basic"
+    check(ann, "token_endpoint_auth_method", auth_method in ("none", "client_secret_post", "client_secret_basic"),
+          f"{auth_method} → " + ("public client: no secret, PKCE protects the code" if auth_method == "none"
+                                 else "gets a client_secret to send to /token"))
     if auth_method not in ("none", "client_secret_post", "client_secret_basic"):
         return JSONResponse({"error": "invalid_client_metadata",
                              "error_description": f"Unsupported token_endpoint_auth_method {auth_method!r}"},
@@ -212,6 +221,8 @@ async def register(request: Request):
         "metadata": shrink(body),
     }
     await rt().db.oauth_clients.insert_one(doc)
+    stored(ann, "client", f"{client_id} in MongoDB oauth_clients · its redirect_uris and grant types"
+           + (" · the client_secret only as a SHA-256 hash" if secret else ""))
     response = {
         "client_id": client_id,
         "client_id_issued_at": int(time.time()),
@@ -268,21 +279,34 @@ async def resolve_cimd(client_id_url: str, request: Request) -> tuple[dict | Non
     started, t0 = time.time(), time.perf_counter()
     req_headers = {"accept": "application/json", "user-agent": "mcp-auth-lab/1.0 (+https://chuncheon.uz)"}
     status, body_text, doc, error, res_headers = None, "", None, None, {}
+    checks = [{"name": "client_id URL", "ok": True, "detail": "https, with a path, no fragment or credentials"},
+              {"name": "host", "ok": True, "detail": f"{parts.hostname} resolves to a public IP (no fetches into private networks)"}]
     try:
         async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
             resp = await client.get(client_id_url, headers=req_headers)
         status, res_headers = resp.status_code, dict(resp.headers)
         body_text = resp.text[:16384]
+        checks.append({"name": "HTTP status", "ok": status == 200, "detail": str(status)})
         if status != 200:
             error = f"metadata document returned HTTP {status}"
         else:
             doc = json.loads(body_text)
-            if not isinstance(doc, dict) or doc.get("client_id") != client_id_url:
+            said = doc.get("client_id") if isinstance(doc, dict) else None
+            same = said == client_id_url
+            checks.append({"name": "client_id", "ok": same, "detail": "the document's client_id equals its URL" if same
+                           else f"the document says {said!r}, which is not its URL"})
+            if not same:
                 error, doc = "document's client_id does not equal its URL", None
-            elif not isinstance(doc.get("redirect_uris"), list):
-                error, doc = "document has no redirect_uris", None
+            else:
+                uris = doc.get("redirect_uris")
+                has = isinstance(uris, list)
+                checks.append({"name": "redirect_uris", "ok": has,
+                               "detail": f"{len(uris)} callback address(es) the code may be sent to" if has else "missing"})
+                if not has:
+                    error, doc = "document has no redirect_uris", None
     except Exception as exc:
         error = f"could not fetch metadata document: {exc}"
+        checks.append({"name": "fetch", "ok": False, "detail": str(exc)[:200]})
 
     host = parts.hostname.lower()
     cloud_hosts = ("claude.ai", "claude.com", "anthropic.com", "chatgpt.com", "openai.com")
@@ -303,6 +327,9 @@ async def resolve_cimd(client_id_url: str, request: Request) -> tuple[dict | Non
         "request": {"method": "GET", "url": client_id_url, "headers": req_headers, "body": None},
         "response": {"status": status, "headers": redact_headers(res_headers),
                      "body": doc if doc is not None else (body_text[:2000] or None)},
+        "checks": checks,
+        "stored": [{"name": "client", "detail": "cached in MongoDB oauth_clients for 10 min — no re-fetch until then"}]
+        if doc is not None and not error else [],
         "notes": [
             f"Client ID Metadata Document: instead of registering, {app} uses an https URL as its client_id.",
             "This server fetched that URL to learn the client's name and allowed redirect URIs — so no client database is needed.",
@@ -375,12 +402,31 @@ def start_browser_session(request: Request, response: Response, user: dict, auth
     return session
 
 
+def _stored_session(ann: dict, session: BrowserSession) -> None:
+    """What a successful sign-in leaves behind (password or Google)."""
+    stored(ann, "browser session", f"{session.sid[:8]}… in server memory ({config.session_ttl // 3600} h) for {session.username}")
+    stored(ann, "cookie lab_session", "signed JWT pointing at that session · HttpOnly · SameSite=Lax — "
+           "later sign-in popups in this browser skip the password (SSO)")
+
+
+def _client_desc(client: dict) -> str:
+    name = client.get("client_name") or client["client_id"]
+    if client.get("registration") == "cimd":
+        return f"{name} — its metadata document at the client_id URL is valid"
+    return f"{name} — registered earlier with POST /register"
+
+
 def end_browser_session(request: Request, response: Response) -> BrowserSession | None:
     session, _ = browser_session(request)
     if session:
         rt().mem.browser_sessions.pop(session.sid, None)
     response.delete_cookie(SESSION_COOKIE, path="/")
     return session
+
+
+def _full_url(request: Request) -> str:
+    query = request.url.query
+    return f"{config.public_base_url}{request.url.path}" + (f"?{query}" if query else "")
 
 
 def _safe_next(next_url: str | None) -> str:
@@ -438,29 +484,50 @@ async def authorize(request: Request):
     ann = lab(request)
     ann["title"] = "Authorization request (sign-in popup opens)"
     client, err = await get_client(q.get("client_id"), request)
-    if not client:
+    if not check(ann, "client_id", bool(client), _client_desc(client) if client else (err or "missing client_id")):
         ann["notes"] = [f"Rejected before redirecting: {err}"]
+        auth_test.authorize_rejected(record_id=new_id("rej"), query=q, full_url=_full_url(request),
+                                     reason=err or "missing client_id", browser=origin_of(request), ann=ann)
         return _error_page(request, "Unknown application", err or "missing client_id")
     ann.update(client_id=client["client_id"], client_name=client.get("client_name"))
     redirect_uri = q.get("redirect_uri") or (client["redirect_uris"][0] if len(client["redirect_uris"]) == 1 else "")
-    if not redirect_uri or not redirect_matches(redirect_uri, client["redirect_uris"]):
+    redirect_ok = bool(redirect_uri) and redirect_matches(redirect_uri, client["redirect_uris"])
+    check(ann, "redirect_uri", redirect_ok,
+          ("exactly matches one of the client's redirect_uris" + ("" if q.get("redirect_uri") else " (not sent → the only one)"))
+          if redirect_ok else f"{redirect_uri or '(none)'} is not one of {client['redirect_uris']} → error page, never redirect")
+    if not redirect_ok:
         ann["notes"] = [f"redirect_uri {redirect_uri!r} is not registered for this client — never redirect to it."]
+        auth_test.authorize_rejected(record_id=new_id("rej"), query=q, full_url=_full_url(request),
+                                     reason=f"redirect_uri {redirect_uri or '(none)'} is not registered for this client",
+                                     browser=origin_of(request), ann=ann)
         return _error_page(request, "Redirect URI not allowed",
                            f"{redirect_uri or '(none)'} is not one of {client['redirect_uris']}")
 
     def fail(error: str, description: str):
         ann["notes"] = [f"Error sent back to the client: {error} — {description}"]
+        auth_test.authorize_rejected(record_id=new_id("rej"), query=q, full_url=_full_url(request),
+                                     reason=f"{error}: {description}", browser=origin_of(request), ann=ann)
         return RedirectResponse(_redirect_with(redirect_uri, {"error": error, "error_description": description,
                                                               "state": q.get("state"), "iss": config.issuer}), 302)
 
-    if q.get("response_type") != "code":
+    response_type = q.get("response_type")
+    if not check(ann, "response_type", response_type == "code", "code — the authorization code flow" if response_type == "code"
+                 else f"{response_type!r} — only code is supported"):
         return fail("unsupported_response_type", "only response_type=code is supported")
-    if not q.get("code_challenge"):
+    if not check(ann, "code_challenge", bool(q.get("code_challenge")),
+                 "present — the app keeps the code_verifier it was made from" if q.get("code_challenge")
+                 else "missing — PKCE is required"):
         return fail("invalid_request", "PKCE is required: send code_challenge")
-    if q.get("code_challenge_method", "plain") != "S256":
+    pkce_method = q.get("code_challenge_method", "plain")
+    if not check(ann, "code_challenge_method", pkce_method == "S256",
+                 "S256 — code_challenge = base64url(SHA-256(code_verifier))" if pkce_method == "S256"
+                 else f"{pkce_method!r} — must be S256"):
         return fail("invalid_request", "code_challenge_method must be S256")
     resource = canonical_resource(q.get("resource") or config.mcp_resource)
-    if resource != canonical_resource(config.mcp_resource):
+    resource_ok = resource == canonical_resource(config.mcp_resource)
+    if not check(ann, "resource", resource_ok,
+                 (f"{resource} — becomes the token's audience" + ("" if q.get("resource") else " (not sent → default)"))
+                 if resource_ok else f"{resource} — this server only issues tokens for {config.mcp_resource}"):
         return fail("invalid_target", f"this server only issues tokens for {config.mcp_resource}")
 
     requested = (q.get("scope") or "").split()
@@ -468,6 +535,8 @@ async def authorize(request: Request):
     if SCOPE_FILES_READ not in scopes:
         scopes.insert(0, SCOPE_FILES_READ)
     dropped = [s for s in requested if s not in SUPPORTED_SCOPES]
+    check(ann, "scope", None, f"asked for {q.get('scope') or '(nothing)'} → Allow grants {' '.join(scopes)}"
+          + (f" (unknown, ignored: {' '.join(dropped)})" if dropped else ""))
 
     now = time.time()
     origin = origin_of(request)
@@ -477,6 +546,8 @@ async def authorize(request: Request):
                      created_at=now, expires_at=now + config.flow_ttl, ip=origin["ip"], user_agent=origin["user_agent"],
                      origin_label=origin["label"])
     runtime.mem.flows[flow.flow_id] = flow
+    stored(ann, "flow", f"{flow.flow_id} in server memory ({config.flow_ttl // 60} min): client_id, redirect_uri, "
+           "code_challenge, state, resource, scope — the sign-in page only carries this id")
     await runtime.db.oauth_clients.update_one({"client_id": client["client_id"]}, {"$set": {"last_used_at": utcnow()}})
 
     app, cloud = app_names(client_id=client["client_id"], client_name=client.get("client_name"))
@@ -492,15 +563,23 @@ async def authorize(request: Request):
     if session and "login" not in (q.get("prompt") or ""):
         user = await load_user(session.user_id)
         if user:
+            check(ann, "browser session", None, f"cookie lab_session → {session.username} ({session.auth_method}) "
+                  "→ no password, straight to the Allow page (SSO)")
             flow.status, flow.user_id, flow.username = "authenticated", session.user_id, session.username
             ann["user"] = user_ref(user, session.auth_method)
             ann["attribute"] = {"user": ann["user"], "flow_id": flow.flow_id, "client_id": client["client_id"]}
             notes.append(f"SSO: this browser already has a chuncheon.uz session for {session.username} "
                          f"({session.auth_method}) → no password needed, straight to consent.")
             ann["summary"] = f"200 · consent page · SSO session for {session.username}"
+            auth_test.authorize_received(flow=flow, client=client, query=q, full_url=_full_url(request),
+                                         scope_granted=flow.scope, browser=origin, ann=ann, existing_session=session)
             return _consent_page(request, flow, session, client)
+    check(ann, "browser session", None, "prompt=login → sign in again" if session
+          else "no lab_session cookie → show the sign-in page")
     notes.append("No sign-in session cookie in this browser → show the login page.")
     ann["summary"] = f"200 · login page · {origin['label']}"
+    auth_test.authorize_received(flow=flow, client=client, query=q, full_url=_full_url(request),
+                                 scope_granted=flow.scope, browser=origin, ann=ann)
     return _login_page(request, flow=flow)
 
 
@@ -509,10 +588,12 @@ async def consent_page(request: Request, flow: str = ""):
     ann = lab(request)
     ann.update(step="oauth.consent_page", title="Consent page")
     f = rt().mem.flows.get(flow)
-    if not f or f.status in ("expired", "completed", "denied"):
+    alive = bool(f) and f.status not in ("expired", "completed", "denied")
+    if not check(ann, "flow", alive, f"{flow} is waiting for approval" if alive else f"{flow or '(none)'} is unknown or finished"):
         return _error_page(request, "This sign-in request expired", "Close this window and try connecting again.")
     session, _ = browser_session(request)
-    if not session:
+    if not check(ann, "browser session", bool(session), f"cookie lab_session → {session.username}" if session
+                 else "none → show the sign-in page"):
         return _login_page(request, flow=f)
     user = await load_user(session.user_id)
     ann.update(flow_id=f.flow_id, client_id=f.client_id, client_name=f.client_name, user=user_ref(user, session.auth_method))
@@ -525,7 +606,11 @@ async def switch_account(request: Request, flow: str = ""):
     ann.update(step="oauth.switch_account", title="Use a different account")
     f = rt().mem.flows.get(flow)
     response = _login_page(request, flow=f) if f else RedirectResponse("/login", 303)
-    end_browser_session(request, response)
+    ended = end_browser_session(request, response)
+    if ended:
+        stored(ann, "browser session", f"ended for {ended.username} — cookie lab_session deleted, so this sign-in asks again")
+    else:
+        check(ann, "browser session", None, "none to end")
     return response
 
 
@@ -537,9 +622,14 @@ async def consent_submit(request: Request):
     ann.update(step="oauth.consent", title="Consent decision")
     flow = runtime.mem.flows.get(str(form.get("flow_id", "")))
     session, _ = browser_session(request)
-    if not flow or not session or flow.status in ("expired", "completed", "denied"):
+    alive = bool(flow) and flow.status not in ("expired", "completed", "denied")
+    check(ann, "flow", alive, f"{flow.flow_id} is waiting for approval" if alive else "unknown or finished")
+    check(ann, "browser session", bool(session), f"cookie lab_session → {session.username}" if session else "none")
+    if not alive or not session:
         return _error_page(request, "This sign-in request expired", "Close this window and try connecting again.")
-    if not hmac.compare_digest(str(form.get("csrf", "")), _csrf_for(session.sid, flow.flow_id)):
+    csrf_ok = hmac.compare_digest(str(form.get("csrf", "")), _csrf_for(session.sid, flow.flow_id))
+    if not check(ann, "csrf", csrf_ok, "form token = HMAC(session, flow) — the form came from this browser session" if csrf_ok
+                 else "form token doesn't match this browser session → 403"):
         ann["notes"] = ["CSRF check failed — the form was not issued to this browser session."]
         return _error_page(request, "Request blocked", "The consent form did not come from this browser session.", 403)
     user = await load_user(session.user_id)
@@ -548,13 +638,18 @@ async def consent_submit(request: Request):
     ann["attribute"] = {"user": uref, "flow_id": flow.flow_id, "client_id": flow.client_id}
 
     if form.get("decision") != "allow":
+        check(ann, "decision", False, f"Deny, by {session.username} → error=access_denied goes back to the app")
         flow.status = "denied"
         location = _redirect_with(flow.redirect_uri, {"error": "access_denied", "error_description": "The user said no",
                                                       "state": flow.state, "iss": config.issuer})
         ann.update(summary=f"302 · denied by {session.username}", notes=["The user clicked Deny → error=access_denied goes back to the client."])
+        auth_test.access_denied(flow_id=flow.flow_id, username=session.username, callback_url=location)
         return RedirectResponse(location, 302)
 
+    check(ann, "decision", True, f"Allow, by {session.username}")
     code = secrets.token_urlsafe(32)
+    stored(ann, "authorization code", f"{code[:8]}… in server memory · one use · {config.auth_code_ttl // 60} min · "
+           f"remembers client_id, redirect_uri, code_challenge, user {session.username}, resource, scope")
     runtime.mem.codes[code] = AuthCode(code=code, flow_id=flow.flow_id, client_id=flow.client_id,
                                        redirect_uri=flow.redirect_uri, scope=flow.scope, resource=flow.resource,
                                        code_challenge=flow.code_challenge, user_id=session.user_id,
@@ -562,6 +657,8 @@ async def consent_submit(request: Request):
                                        nonce=flow.nonce, expires_at=time.time() + config.auth_code_ttl)
     flow.status, flow.user_id, flow.username = "approved", session.user_id, session.username
     location = _redirect_with(flow.redirect_uri, {"code": code, "state": flow.state, "iss": config.issuer})
+    auth_test.code_issued(flow=flow, code_record=runtime.mem.codes[code], username=session.username,
+                          callback_url=location, ann=ann)
     redirect_host = urlsplit(flow.redirect_uri).hostname or ""
     ann.update(summary=f"302 · approved by {session.username} → {redirect_host}", notes=[
         f"{session.username} approved: a one-time authorization code (valid {config.auth_code_ttl // 60} min) is minted.",
@@ -611,19 +708,33 @@ async def login_submit(request: Request):
     ann.update(step="login.password" if flow else "dashboard.login", kind="login" if flow else "dashboard",
                title="Password sign-in", flow_id=flow.flow_id if flow else None,
                client_id=flow.client_id if flow else None, client_name=flow.client_name if flow else None)
-    if not form.get("csrf") or form.get("csrf") != request.cookies.get(CSRF_COOKIE):
+    csrf_ok = bool(form.get("csrf")) and form.get("csrf") == request.cookies.get(CSRF_COOKIE)
+    if not check(ann, "csrf", csrf_ok, "form token = lab_csrf cookie (double submit)" if csrf_ok
+                 else "form token ≠ lab_csrf cookie → form rejected"):
         ann["notes"] = ["CSRF double-submit check failed (form token ≠ cookie)."]
+        if flow:
+            auth_test.sign_in_failed(flow_id=flow.flow_id, username_tried=str(form.get("username", "")),
+                                     reason="form token ≠ lab_csrf cookie (CSRF check)")
         return _login_page(request, flow=flow, next_url=next_url, error="Your form expired — please try again.", status=400)
     username = str(form.get("username", "")).strip().lower()
     user = await runtime.db.users.find_one({"username": username})
-    if not user or not verify_password(str(form.get("password", "")), user.get("password_hash")):
+    password_ok = False
+    if check(ann, "username", bool(user), f"{username} found in MongoDB users" if user else f"no user {username or '(empty)'!r}"):
+        password_ok = verify_password(str(form.get("password", "")), user.get("password_hash"))
+        check(ann, "password", password_ok, "matches the scrypt hash stored for this user" if password_ok
+              else "does not match the stored scrypt hash")
+    if not password_ok:
         ann.update(summary=f"401 · wrong username or password ({username or 'empty'})",
                    notes=["Password check failed (scrypt hash comparison). Nothing is issued."])
+        if flow:
+            auth_test.sign_in_failed(flow_id=flow.flow_id, username_tried=username,
+                                     reason="wrong password" if user else "no such user")
         return _login_page(request, flow=flow, next_url=next_url, error="Wrong username or password.", status=401)
 
     target = f"/authorize/consent?flow={flow.flow_id}" if flow else next_url
     response = RedirectResponse(target, 303)
     session = start_browser_session(request, response, user, "password")
+    _stored_session(ann, session)
     uref = user_ref(user, "password")
     ann.update(user=uref, summary=f"303 · {user['username']} signed in with a password", notes=[
         "Password verified against the scrypt hash stored in MongoDB.",
@@ -633,6 +744,7 @@ async def login_submit(request: Request):
     if flow:
         flow.status, flow.user_id, flow.username = "authenticated", str(user["_id"]), user["username"]
         ann["attribute"] = {"user": uref, "flow_id": flow.flow_id, "client_id": flow.client_id}
+        auth_test.signed_in_with_password(flow_id=flow.flow_id, session=session, ann=ann)
     return response
 
 
@@ -657,6 +769,24 @@ async def logout_get(request: Request):
 
 
 # ================================================================ /token
+
+def _error_text(response: JSONResponse) -> str:
+    try:
+        body = json.loads(bytes(response.body))
+        return body.get("error_description") or body.get("error") or "rejected"
+    except Exception:
+        return "rejected"
+
+
+def _stored_tokens(ann: dict, issued: dict, family_id: str, *, new_family: bool) -> None:
+    """What /token leaves behind: only a hash of the refresh token; the access token is not stored at all."""
+    claims = (issued.get("access_token") or {}).get("claims") or {}
+    ttl = int(claims.get("exp", 0)) - int(claims.get("iat", 0))
+    stored(ann, "refresh token", f"{issued.get('refresh_token')} — only its SHA-256 hash, in MongoDB refresh_tokens · "
+           f"{'new' if new_family else 'same'} family {family_id} · {config.refresh_token_ttl // 86400} days")
+    stored(ann, "access token", f"jti {claims.get('jti')} — not stored: a signed JWT, valid {max(ttl, 0) // 60} min, "
+           "checked by its signature")
+
 
 def _oauth_error(error: str, description: str, status: int = 400) -> JSONResponse:
     headers = dict(NO_STORE)
@@ -743,8 +873,11 @@ async def token(request: Request):
                title="Token request · " + (grant or "no grant_type"))
     client, error_response, method = await _authenticate_client(request, form)
     if error_response:
+        check(ann, "client", False, _error_text(error_response))
         ann["notes"] = ["Client authentication failed."]
         return error_response
+    check(ann, "client", True, f"{client.get('client_name') or client['client_id']} · "
+          + ("public client: no secret, PKCE protects the code" if method == "none" else f"secret verified ({method})"))
     ann.update(client_id=client["client_id"], client_name=client.get("client_name"))
     app, _ = app_names(client_id=client["client_id"], client_name=client.get("client_name"))
     caller_kind = origin_of(request)["kind"]
@@ -752,39 +885,76 @@ async def token(request: Request):
                  else f"client authenticated with {method}")
 
     if grant == "authorization_code":
+        check(ann, "grant_type", None, "authorization_code — trade the code for tokens")
         code = runtime.mem.codes.get(form.get("code", ""))
-        if not code or code.client_id != client["client_id"]:
+        known = bool(code) and code.client_id == client["client_id"]
+        if not check(ann, "code", known, "found in server memory, issued to this client_id" if known
+                     else ("issued to a different client" if code else "unknown — never issued, or the server restarted")):
             return _oauth_error("invalid_grant", "unknown or foreign authorization code")
         ann.update(flow_id=code.flow_id, user=user_ref(await load_user(code.user_id), code.auth_method))
+        code_verifier_received = form.get("code_verifier") or ""
+        sha256_of_code_verifier = pkce_s256(code_verifier_received) if code_verifier_received else ""
+
+        def record(result: str, tokens: dict | None = None) -> None:
+            auth_test.token_request(flow_id=code.flow_id, form=form, caller=origin_of(request),
+                                    code_challenge_from_step1=code.code_challenge,
+                                    sha256_of_code_verifier=sha256_of_code_verifier, result=result, ann=ann, tokens=tokens)
+
+        def reject(error: str, description: str) -> JSONResponse:
+            record(f"{error}: {description}")
+            return _oauth_error(error, description)
+
         if code.used:
+            check(ann, "code unused", False, "already redeemed → the tokens issued from it are revoked")
             if code.family_id:
                 await runtime.db.refresh_tokens.update_many({"family_id": code.family_id}, {"$set": {"status": "revoked"}})
             if code.access_jti:
                 runtime.mem.revoked_jtis[code.access_jti] = code.access_exp
             ann["notes"] = ["The code was already redeemed — replay! The access and refresh tokens minted from it "
                             "are revoked (OAuth 2.1 §4.1.3)."]
-            return _oauth_error("invalid_grant", "authorization code already used")
-        if code.expires_at < time.time():
-            return _oauth_error("invalid_grant", "authorization code expired")
-        if form.get("redirect_uri") and form["redirect_uri"] != code.redirect_uri:
-            return _oauth_error("invalid_grant", "redirect_uri does not match the authorization request")
-        verifier = form.get("code_verifier") or ""
-        computed = pkce_s256(verifier) if verifier else ""
-        if not verifier or not hmac.compare_digest(computed, code.code_challenge):
+            return reject("invalid_grant", "authorization code already used")
+        check(ann, "code unused", True, "first use")
+        now = time.time()
+        if not check(ann, "code age", code.expires_at >= now,
+                     f"issued {int(now - (code.expires_at - config.auth_code_ttl))} s ago · valid {config.auth_code_ttl // 60} min"
+                     if code.expires_at >= now else f"expired {int(now - code.expires_at)} s ago"):
+            return reject("invalid_grant", "authorization code expired")
+        if form.get("redirect_uri"):
+            same = form["redirect_uri"] == code.redirect_uri
+            if not check(ann, "redirect_uri", same, "same as in /authorize" if same else f"≠ {code.redirect_uri} from /authorize"):
+                return reject("invalid_grant", "redirect_uri does not match the authorization request")
+        else:
+            check(ann, "redirect_uri", None, "not sent — the code is already bound to the one from /authorize")
+        verifier, computed = code_verifier_received, sha256_of_code_verifier
+        pkce_ok = bool(verifier) and hmac.compare_digest(computed, code.code_challenge)
+        if not check(ann, "PKCE", pkce_ok,
+                     f"base64url(SHA-256(code_verifier)) = {computed} = code_challenge from /authorize" if pkce_ok
+                     else (f"base64url(SHA-256(code_verifier)) = {computed} ≠ code_challenge {code.code_challenge}" if verifier
+                           else "no code_verifier sent")):
             ann["notes"] = [f"PKCE failed: SHA-256(code_verifier) = {computed or '(no verifier)'} ≠ code_challenge {code.code_challenge}"]
-            return _oauth_error("invalid_grant", "PKCE verification failed")
-        if form.get("resource") and canonical_resource(form["resource"]) != code.resource:
-            return _oauth_error("invalid_target", "resource does not match the authorization request")
+            return reject("invalid_grant", "PKCE verification failed")
+        if form.get("resource"):
+            same = canonical_resource(form["resource"]) == code.resource
+            if not check(ann, "resource", same, f"{code.resource} — same as in /authorize" if same
+                         else f"≠ {code.resource} from /authorize"):
+                return reject("invalid_target", "resource does not match the authorization request")
+        else:
+            check(ann, "resource", None, f"not sent → {code.resource} from /authorize")
         code.used = True
         user = await load_user(code.user_id)
-        if not user:
-            return _oauth_error("invalid_grant", "user no longer exists")
+        if not check(ann, "user", bool(user), f"{user['username']} still exists" if user else "deleted since the sign-in"):
+            return reject("invalid_grant", "user no longer exists")
         body, issued = await _mint(request, user=user, client=client, scope=code.scope, resource=code.resource,
                                    auth_method=code.auth_method, auth_time=code.auth_time, sid=code.sid,
                                    nonce=code.nonce, family_id=None)
         code.family_id = issued.pop("family_id")
         access_claims = issued["access_token"].get("claims") or {}
         code.access_jti, code.access_exp = access_claims.get("jti"), float(access_claims.get("exp", 0))
+        stored(ann, "authorization code", "marked used — redeeming it again would revoke these tokens")
+        _stored_tokens(ann, issued, code.family_id, new_family=True)
+        record("tokens issued", tokens=auth_test.describe_tokens(
+            body=body, issued=issued, refresh_token_sha256=hashlib.sha256(body["refresh_token"].encode()).hexdigest(),
+            family_id=code.family_id))
         flow = runtime.mem.flows.get(code.flow_id)
         if flow:
             flow.status = "completed"
@@ -803,35 +973,75 @@ async def token(request: Request):
         return JSONResponse(body, headers=NO_STORE)
 
     if grant == "refresh_token":
+        check(ann, "grant_type", None, "refresh_token — new tokens without the user")
         raw = form.get("refresh_token") or ""
         doc = await runtime.db.refresh_tokens.find_one({"token_hash": hashlib.sha256(raw.encode()).hexdigest()})
-        if not doc or doc["client_id"] != client["client_id"]:
+        known = bool(doc) and doc["client_id"] == client["client_id"]
+        if not check(ann, "refresh_token", known, "found by its SHA-256 hash in MongoDB, issued to this client_id" if known
+                     else ("issued to a different client" if doc else "unknown — no stored hash matches (deleted, or never issued)")):
             return _oauth_error("invalid_grant", "unknown refresh token")
         user = await load_user(doc["user_id"])
         uref = user_ref(user, doc.get("auth_method"))
         ann["user"] = uref
+
+        def record_refresh(result: str, body: dict | None = None, issued: dict | None = None) -> None:
+            caller = origin_of(request)
+            entry = {
+                "from": caller.get("label"),
+                "from_ip": caller.get("ip"),
+                "refresh_token_received_preview": redact_secret(raw, 8),
+                "refresh_token_received_sha256": hashlib.sha256(raw.encode()).hexdigest(),
+                "scope_requested": form.get("scope"),
+                "resource_received": form.get("resource"),
+                "result": result,
+                "server_checks": list(ann.get("checks") or []),
+            }
+            if body and issued:
+                entry["old_refresh_token_now"] = "rotated"
+                entry["new_tokens"] = auth_test.describe_tokens(
+                    body=body, issued=issued, family_id=doc["family_id"],
+                    refresh_token_sha256=hashlib.sha256(body["refresh_token"].encode()).hexdigest())
+            auth_test.refresh_traded(family_id=doc["family_id"], entry=entry)
+
+        def reject_refresh(error: str, description: str) -> JSONResponse:
+            record_refresh(f"{error}: {description}")
+            return _oauth_error(error, description)
+
         if doc["status"] == "rotated":
+            check(ann, "refresh token unused", False, "already traded once → the whole family is revoked (stolen-token signal)")
             await runtime.db.refresh_tokens.update_many({"family_id": doc["family_id"]}, {"$set": {"status": "revoked"}})
             ann["notes"] = ["Reuse of an already-rotated refresh token → the whole token family is revoked (theft detection)."]
-            return _oauth_error("invalid_grant", "refresh token already used")
+            return reject_refresh("invalid_grant", "refresh token already used — whole family revoked")
+        check(ann, "refresh token unused", True, "not traded before")
         expires_at = doc["expires_at"]
-        if doc["status"] != "active" or (expires_at and expires_at < utcnow()):
-            return _oauth_error("invalid_grant", "refresh token revoked or expired")
+        alive = doc["status"] == "active" and not (expires_at and expires_at < utcnow())
+        if not check(ann, "refresh token valid", alive,
+                     f"active · {max(0, (expires_at - utcnow()).days) if expires_at else '?'} days left" if alive
+                     else f"{doc['status']}" + (" · expired" if expires_at and expires_at < utcnow() else "")):
+            return reject_refresh("invalid_grant", "refresh token revoked or expired")
         scope = doc["scope"]
         if form.get("scope"):
             wanted = form["scope"].split()
-            if not set(wanted) <= set(scope.split()):
-                return _oauth_error("invalid_scope", "cannot widen scope on refresh")
+            narrower = set(wanted) <= set(scope.split())
+            if not check(ann, "scope", narrower, f"{form['scope']} — within the original {scope}" if narrower
+                         else f"{form['scope']} — wider than the original {scope}"):
+                return reject_refresh("invalid_scope", "cannot widen scope on refresh")
             scope = " ".join(wanted)
-        if form.get("resource") and canonical_resource(form["resource"]) != doc["resource"]:
-            return _oauth_error("invalid_target", "resource does not match the original grant")
-        if not user:
-            return _oauth_error("invalid_grant", "user no longer exists")
+        if form.get("resource"):
+            same = canonical_resource(form["resource"]) == doc["resource"]
+            if not check(ann, "resource", same, f"{doc['resource']} — same as the original grant" if same
+                         else f"≠ {doc['resource']} from the original grant"):
+                return reject_refresh("invalid_target", "resource does not match the original grant")
+        if not check(ann, "user", bool(user), f"{user['username']} still exists" if user else "deleted since the sign-in"):
+            return reject_refresh("invalid_grant", "user no longer exists")
         await runtime.db.refresh_tokens.update_one({"_id": doc["_id"]}, {"$set": {"status": "rotated", "rotated_at": utcnow()}})
+        stored(ann, "old refresh token", "status → rotated: trading it again would revoke the whole family")
         body, issued = await _mint(request, user=user, client=client, scope=scope, resource=doc["resource"],
                                    auth_method=doc.get("auth_method", "password"), auth_time=doc.get("auth_time", 0),
                                    sid=doc.get("sid"), nonce=None, family_id=doc["family_id"])
         issued.pop("family_id", None)
+        _stored_tokens(ann, issued, doc["family_id"], new_family=False)
+        record_refresh("new tokens issued, the old refresh token is now rotated", body, issued)
         ann.update(issued=issued, summary=f"200 · refreshed for {user['username']}", notes=[
             "Refresh grant: the old refresh token is marked 'rotated' and a new pair is returned.",
             f"Client: {auth_note}.",
@@ -839,6 +1049,7 @@ async def token(request: Request):
         ])
         return JSONResponse(body, headers=NO_STORE)
 
+    check(ann, "grant_type", False, f"{grant!r} is not supported (authorization_code or refresh_token)")
     return _oauth_error("unsupported_grant_type", f"grant_type {grant!r} is not supported")
 
 
@@ -850,19 +1061,28 @@ async def revoke(request: Request):
     ann["title"] = "Token revocation (RFC 7009)"
     client, error_response, _ = await _authenticate_client(request, form)
     if error_response:
+        check(ann, "client", False, _error_text(error_response))
         return error_response
+    check(ann, "client", True, client.get("client_name") or client["client_id"])
     raw = form.get("token") or ""
     if raw.startswith("rt_"):
         doc = await runtime.db.refresh_tokens.find_one({"token_hash": hashlib.sha256(raw.encode()).hexdigest()})
-        if doc and doc["client_id"] == client["client_id"]:
+        if check(ann, "token", None if not doc else doc["client_id"] == client["client_id"],
+                 "refresh token of this client" if doc and doc["client_id"] == client["client_id"]
+                 else "unknown refresh token — nothing to revoke (still 200, RFC 7009)"):
             await runtime.db.refresh_tokens.update_many({"family_id": doc["family_id"]}, {"$set": {"status": "revoked"}})
+            stored(ann, "refresh token family", f"{doc['family_id']} → revoked: none of its refresh tokens work any more")
             ann["notes"] = ["Refresh token family revoked."]
     else:
         info = inspect_token(raw, runtime.keys, config)
         claims = info.get("claims") or {}
         if info["issuer_kind"] == "self" and claims.get("jti"):
+            check(ann, "token", True, f"access token issued here (jti {claims['jti']})")
             runtime.mem.revoked_jtis[claims["jti"]] = float(claims.get("exp", time.time() + 3600))
+            stored(ann, "deny list", f"jti {claims['jti']} in server memory until the token expires")
             ann["notes"] = ["Access token jti added to the in-memory deny list until it expires."]
+        else:
+            check(ann, "token", None, "not an access token issued here — nothing to revoke")
     return Response(status_code=200, headers=NO_STORE)
 
 
@@ -876,6 +1096,10 @@ async def userinfo(request: Request):
     raw = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     info = inspect_token(raw, runtime.keys, config, expected_audience=config.mcp_resource) if raw else None
     ann["token"] = info
+    if info:
+        token_checks(ann, info)
+    else:
+        check(ann, "access token", False, "no Bearer token")
     if not info or not info["valid"] or token_revocation(info["claims"] or {}):
         return JSONResponse({"error": "invalid_token"}, status_code=401,
                             headers={"WWW-Authenticate": 'Bearer error="invalid_token"'})

@@ -1,0 +1,174 @@
+@use '../../styles/mixins' as m;
+
+// Sent → checked → stored → returned: the auth side of one exchange.
+
+.auth {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.auth__section {
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+
+  &.is-checks {
+    border-left-color: var(--k-ok);
+  }
+
+  &.is-failed {
+    border-left-color: var(--k-error);
+  }
+
+  &.is-stored {
+    border-left-color: var(--accent);
+  }
+}
+
+.auth__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-bottom: 6px;
+
+  h4 {
+    margin: 0;
+    font-size: var(--fs-sm);
+    font-weight: 650;
+  }
+}
+
+.auth__aside {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+
+  code {
+    overflow-wrap: anywhere;
+  }
+}
+
+.auth__empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+// name (+ hint) | value — one row per field; nested parts are indented under the value.
+.auth__fields {
+  display: grid;
+  margin: 0;
+  font-size: var(--fs-sm);
+
+  .auth__fields {
+    margin-top: 4px;
+    padding-left: 10px;
+    border-left: 2px solid var(--border);
+    font-size: var(--fs-xs);
+  }
+}
+
+.auth__field {
+  display: grid;
+  grid-template-columns: minmax(130px, 34%) minmax(0, 1fr);
+  gap: 2px 12px;
+  padding: 5px 0;
+  border-top: 1px dashed var(--border);
+
+  &:first-child {
+    border-top: 0;
+  }
+
+  dt,
+  dd {
+    min-width: 0;
+    margin: 0;
+  }
+
+  dt {
+    display: grid;
+    align-content: start;
+    gap: 1px;
+  }
+
+  @include m.phone {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.auth__name {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.auth__hint {
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+}
+
+.auth__value {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.auth__checks {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+
+  li {
+    display: grid;
+    grid-template-columns: 16px minmax(110px, max-content) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 8px;
+    padding: 2px 0;
+
+    @include m.phone {
+      grid-template-columns: 16px minmax(0, 1fr);
+
+      .auth__detail {
+        grid-column: 2;
+      }
+    }
+  }
+
+  .auth__detail {
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .is-ok .auth__mark {
+    color: var(--k-ok-text);
+  }
+
+  .is-fail {
+    .auth__mark,
+    .auth__name {
+      color: var(--k-error-text);
+    }
+  }
+
+  .is-fact .auth__mark,
+  .is-stored .auth__mark {
+    color: var(--text-faint);
+  }
+}
+
+.auth__mark {
+  font-weight: 700;
+  text-align: center;
+}

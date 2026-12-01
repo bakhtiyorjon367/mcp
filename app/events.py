@@ -111,6 +111,24 @@ def lab(request: Request) -> dict:
     return request.scope.setdefault("lab", {})
 
 
+def check(ann: dict, name: str, ok: bool | None, detail: str = "") -> bool:
+    """Record one thing the server checked while handling this request (✓ ok, ✗ failed, • just a fact).
+    Returns ok, so a handler can write `if not check(ann, ...): return error`."""
+    ann.setdefault("checks", []).append({"name": name, "ok": ok, "detail": detail})
+    return bool(ok)
+
+
+def stored(ann: dict, name: str, detail: str) -> None:
+    """Record something the server created, changed or deleted while handling this request."""
+    ann.setdefault("stored", []).append({"name": name, "detail": detail})
+
+
+def token_checks(ann: dict, info: dict, label: str = "access token") -> None:
+    """Copy a token inspection's checks (signature, iss, aud, exp, …) into this event's checks."""
+    for c in info.get("checks") or []:
+        check(ann, f"{label} · {c['name']}", c["ok"], c["detail"])
+
+
 def iso(ts: float | None = None) -> str:
     dt = datetime.fromtimestamp(ts if ts is not None else time.time(), tz=timezone.utc)
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -289,8 +307,11 @@ EVENT_DEFAULTS = {
     "origin": {"kind": "unknown", "label": "", "ip": None, "user_agent": None, "client_info": None},
     "era": None, "protocol_version": None, "mcp_method": None, "tool_name": None, "flow_id": None,
     "client_id": None, "client_name": None, "auth": None,
-    "request": {"headers": {}, "body": None}, "response": None, "token": None, "issued": None, "notes": [],
+    "request": {"headers": {}, "body": None}, "response": None, "token": None, "issued": None,
+    "checks": [], "stored": [], "notes": [],
 }
+
+
 class EventHub:
     """Streams every captured event ONCE to the dashboards that may see it — with its full payload.
 
@@ -564,6 +585,8 @@ class CaptureMiddleware:
             },
             "token": ann.get("token"),
             "issued": ann.get("issued"),
+            "checks": ann.get("checks", []),
+            "stored": ann.get("stored", []),
             "notes": ann.get("notes", []),
         }
         hub: EventHub = self.hub_getter()

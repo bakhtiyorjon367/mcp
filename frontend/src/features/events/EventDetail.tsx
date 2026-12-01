@@ -3,11 +3,11 @@ import { useApi } from '../../shared/api';
 import { CopyButton } from '../../shared/CopyButton';
 import { fmtBytes, fmtDateTime, fmtMs, fmtRelative, fmtTime } from '../../shared/format';
 import { useNow } from '../../shared/hooks';
-import { brandOf, nodeName } from '../../shared/brand';
-import { authMethodLabel, KIND_LABEL } from '../../shared/labels';
+import { authMethodLabel } from '../../shared/labels';
 import { Modal } from '../../shared/Modal';
 import type { EventFull, HttpPart } from '../../shared/types';
 import { EraBadge, FlowArrow, KindBadge, OriginBadge, SampleBadge, StatusPill } from './badges';
+import { AuthDetails, partyName, pathOf } from './AuthDetails';
 import { JsonView } from './JsonView';
 import type { EventRow } from './live';
 import { TokenView } from './TokenView';
@@ -59,11 +59,7 @@ export function EventDetail({ row, defaultTab = 'overview' }: { row: EventRow; d
             {fmtTime(event.ts)} · {fmtRelative(row.t, now)}
           </span>
         </div>
-        <FlowArrow
-          from={nodeName(event.from, brandOf(event) ?? 'anthropic')}
-          to={nodeName(event.to, brandOf(event) ?? 'anthropic')}
-          ghost={!event.observed}
-        />
+        <FlowArrow from={partyName(event.from, event)} to={partyName(event.to, event)} ghost={!event.observed} />
       </div>
 
       <div className="tabs" role="tablist" aria-label="Event sections">
@@ -106,8 +102,6 @@ function Overview({ row, full, loading }: { row: EventRow; full: EventFull | nul
   const e = full ?? row;
   const user = e.user;
   const facts: [string, ReactNode][] = [
-    ['Step', <code key="s">{e.step}</code>],
-    ['What', e.summary],
     [
       'User',
       user ? (
@@ -120,35 +114,7 @@ function Overview({ row, full, loading }: { row: EventRow; full: EventFull | nul
         <span className="muted">not signed in (yet)</span>
       ),
     ],
-    [
-      'Origin',
-      <>
-        {e.origin.label}
-        <span className="event-detail__sub mono">IP {e.origin.ip ?? '—'}</span>
-        {e.origin.user_agent && <span className="event-detail__sub mono">{e.origin.user_agent}</span>}
-        {e.origin.client_info && (
-          <span className="event-detail__sub mono">
-            clientInfo: {e.origin.client_info.name} {e.origin.client_info.version ?? ''}
-          </span>
-        )}
-      </>,
-    ],
   ];
-  if (e.kind === 'mcp') {
-    facts.push([
-      'MCP',
-      <>
-        {e.mcp_method ?? '—'}
-        {e.tool_name ? ` · ${e.tool_name}` : ''}
-        {e.protocol_version ? ` · ${e.era ?? ''} ${e.protocol_version}` : ''}
-      </>,
-    ]);
-  }
-  if (e.auth) {
-    const authText = { none: 'no bearer token', valid: 'valid bearer token', invalid: 'invalid bearer token' }[e.auth];
-    facts.push(['Authorization', authText]);
-  }
-  if (e.flow_id) facts.push(['OAuth flow', <code key="f">{e.flow_id}</code>]);
   if (e.client_id || e.client_name) {
     facts.push([
       'Client',
@@ -158,21 +124,29 @@ function Overview({ row, full, loading }: { row: EventRow; full: EventFull | nul
       </>,
     ]);
   }
-  facts.push(['Duration', fmtMs(e.duration_ms)]);
-  facts.push(['Time', fmtDateTime(e.ts)]);
+  if (e.flow_id) facts.push(['Sign-in flow', <code key="f">{e.flow_id}</code>]);
   facts.push([
-    'Event',
-    <span key="id" className="mono">
-      {row.sample ? 'sample' : `#${e.seq}`} · {e.id}
-    </span>,
+    'From',
+    <>
+      {e.origin.label}
+      {e.origin.ip && <span className="event-detail__sub mono">IP {e.origin.ip}</span>}
+    </>,
   ]);
+  facts.push(['Time', `${fmtDateTime(e.ts)} · ${fmtMs(e.duration_ms)}`]);
 
   return (
     <div className="event-detail__overview">
       {!e.observed && (
-        <p className="callout">
-          Reconstructed hop: chuncheon.uz can't see this request — it's drawn so the flow makes sense.
+        <p className="callout">Reconstructed hop: the MCP server can't see this request — it's rebuilt from what it did see.</p>
+      )}
+      {full ? (
+        <AuthDetails full={full} />
+      ) : loading ? (
+        <p className="muted">
+          <span className="spinner" /> Loading…
         </p>
+      ) : (
+        <p className="muted">Details unavailable.</p>
       )}
       <table className="kv">
         <tbody>
@@ -184,29 +158,16 @@ function Overview({ row, full, loading }: { row: EventRow; full: EventFull | nul
           ))}
         </tbody>
       </table>
-      <div className="event-detail__notes">
-        <h5 className="section-title">Notes</h5>
-        {full ? (
-          full.notes.length > 0 ? (
-            <ul className="notes">
-              {full.notes.map((note, i) => (
-                <li key={i}>{note}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted">No notes for this step.</p>
-          )
-        ) : loading ? (
-          <p className="muted">
-            <span className="spinner" /> Loading…
-          </p>
-        ) : (
-          <p className="muted">Notes unavailable.</p>
-        )}
-      </div>
-      <p className="faint event-detail__kind">
-        {KIND_LABEL[e.kind]} event · {e.observed ? 'captured on chuncheon.uz' : 'reconstructed'}
-      </p>
+      {full && full.notes.length > 0 && (
+        <details className="event-detail__notes">
+          <summary>Server notes ({full.notes.length})</summary>
+          <ul className="notes">
+            {full.notes.map((note, i) => (
+              <li key={i}>{note}</li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
@@ -271,21 +232,10 @@ function bodySize(body: unknown): string | null {
   return fmtBytes(new TextEncoder().encode(text).length);
 }
 
-function pathOf(url: string | undefined): string {
-  if (!url) return '—';
-  try {
-    const u = new URL(url);
-    return u.host === window.location.host ? u.pathname : `${u.host}${u.pathname}`;
-  } catch {
-    return url;
-  }
-}
-
 /** The request (caller → destination) and the reply (back along the same arrow), each collapsed to one line. */
 function Exchange({ full }: { full: EventFull }) {
-  const brand = brandOf(full) ?? 'anthropic';
-  const from = nodeName(full.from, brand);
-  const to = nodeName(full.to, brand);
+  const from = partyName(full.from, full);
+  const to = partyName(full.to, full);
   const req = full.request;
   const res = full.response;
   const what = full.kind === 'mcp' && full.mcp_method ? `${full.mcp_method}${full.tool_name ? ` · ${full.tool_name}` : ''}` : null;

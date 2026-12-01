@@ -222,11 +222,46 @@ def test_lazy_auth_full_flow(base):
     detail = browser.get(f"/api/events/{next(e['id'] for e in events if e['step'] == 'oauth.token' and e['status'] == 200)}").json()
     assert "PKCE verified" in " ".join(detail["notes"])
     assert "signature redacted" in detail["issued"]["access_token"]["raw_redacted"]
+    # what the server checked and stored at each step (the dashboard's Overview lists these)
+    token_checks = {c["name"]: c["ok"] for c in detail["checks"]}
+    assert token_checks["client"] and token_checks["code"] and token_checks["code unused"] and token_checks["PKCE"], detail["checks"]
+    assert any(s["name"] == "refresh token" and "SHA-256 hash" in s["detail"] for s in detail["stored"]), detail["stored"]
+    authorize = browser.get(f"/api/events/{next(e['id'] for e in events if e['step'] == 'oauth.authorize')}").json()
+    assert {"client_id", "redirect_uri", "code_challenge", "code_challenge_method", "resource"} <= \
+        {c["name"] for c in authorize["checks"] if c["ok"]}, authorize["checks"]
+    assert any(s["name"] == "flow" for s in authorize["stored"])
+    call = browser.get(f"/api/events/{next(e['id'] for e in events if e['step'] == 'mcp.tools/call' and e['auth'] == 'valid')}").json()
+    assert {"access token · signature", "access token · aud", "access token · exp", "access token · revocation"} <= \
+        {c["name"] for c in call["checks"] if c["ok"]}, call["checks"]
     sessions = browser.get("/api/sessions").json()
     assert sessions["browser_sessions"] and sessions["mcp_sessions"]
     me = browser.get("/api/me").json()
     assert me["authenticated"] and me["user"]["username"] == "alice" and me["token"]["valid"]
 
+
+    # 12. the `test` collection: one readable record per sign-in, with every value the flow used
+    import pymongo
+    records = pymongo.MongoClient()["mcp_auth_lab_test"]["test"]
+    record = None
+    for _ in range(50):   # written in the background
+        record = records.find_one({"step3_consent_and_code.authorization_code_generated": code})
+        if record and len(record.get("refresh_history", [])) >= 3:
+            break
+        time.sleep(0.1)
+    assert record and record["status"] == "tokens_issued", record
+    step1, step4 = record["step1_authorize_request"], record["step4_token_request"]
+    assert step1["redirect_uri_callback"] == CALLBACK and step1["code_challenge_method"] == "S256"
+    assert step1["full_url"].startswith(f"{base}/authorize?")
+    assert record["step2_user_sign_in"]["method"] == "password"
+    assert record["step3_consent_and_code"]["callback_url_sent_to_browser"].startswith(f"{CALLBACK}?code={code}")
+    assert step4["code_verifier_received"] == verifier and step4["pkce"]["match"] is True
+    assert step4["pkce"]["sha256_of_code_verifier_base64url"] == step1["code_challenge_from_app"]
+    assert record["step5_tokens_issued"]["access_token_claims"]["aud"] == f"{base}/mcp"
+    results = [entry["result"] for entry in record["refresh_history"]]
+    assert results[0].startswith("new tokens issued") and "already used" in results[1] and "revoked" in results[2], results
+    saved = json.dumps(record, default=str)
+    for never_stored in (PASSWORD, tokens["access_token"], tokens["refresh_token"], ref.json()["refresh_token"]):
+        assert never_stored not in saved
 
 def test_cimd_and_loopback_redirect(base):
     """Claude Code style: client_id is an https URL (fetched live from claude.ai) + a loopback redirect."""

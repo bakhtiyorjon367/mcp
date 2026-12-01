@@ -29,7 +29,7 @@ from .config import (ALL_PROTOCOL_VERSIONS, LEGACY_PROTOCOL_VERSIONS, MODERN_PRO
                      config)
 from .db import user_ref
 from .deps import load_user, origin_of, rt, settings_now, token_revocation
-from .events import app_names, lab
+from .events import app_names, check, lab, token_checks
 from .files import find_file, list_files, read_text
 from .store import LegacyMcpSession
 from .tokens import inspect_token
@@ -157,12 +157,17 @@ async def authenticate(request: Request) -> tuple[str, dict | None, dict, dict |
     if revoked:
         info = {**info, "valid": False, "error": revoked[0],
                 "checks": info["checks"] + [{"name": "revocation", "ok": False, "detail": revoked[1]}]}
+    elif info["valid"]:
+        info = {**info, "checks": info["checks"] + [
+            {"name": "revocation", "ok": True, "detail": "not revoked — its jti and sign-in session aren't on the deny list"}]}
     if not info["valid"]:
         return "invalid", info, claims, None
     user = await load_user(claims.get("sub"))
     if not user:
-        return "invalid", {**info, "valid": False, "error": "unknown_user"}, claims, None
-    return "valid", info, claims, user
+        return "invalid", {**info, "valid": False, "error": "unknown_user", "checks": info["checks"] + [
+            {"name": "user", "ok": False, "detail": f"sub {claims.get('sub')} is not a user any more"}]}, claims, None
+    return "valid", {**info, "checks": info["checks"] + [
+        {"name": "user", "ok": True, "detail": f"sub {claims.get('sub')} → {user['username']}"}]}, claims, user
 
 
 # ---------------------------------------------------------------- tools
@@ -269,6 +274,11 @@ async def mcp_post(request: Request):
             # like this — an empty POST without a token — and stops at a 400.
             app, _ = app_names(origin_of(request)["kind"])
             probe = not body.strip()
+            if inspection:
+                token_checks(ann, inspection)
+            check(ann, "access token", False, ("rejected" if auth == "invalid" else "none")
+                  + (" — an empty POST asks whether sign-in is needed" if probe else "")
+                  + " → 401 + WWW-Authenticate")
             ann.update(step="mcp.auth_probe" if probe else "mcp.parse_error", auth=auth, token=inspection,
                        title="Empty POST without a token (sign-in probe)" if probe else "Unparseable body without a token",
                        summary=f"401 · {app} asked whether this endpoint needs sign-in → yes, here's where",
@@ -312,6 +322,15 @@ async def mcp_post(request: Request):
     mode = settings_now()["mcp_auth_mode"]
     needs_auth = mode == "always" or (method == "tools/call" and tool_name in PROTECTED_TOOLS)
     app, _ = app_names(origin_of(request)["kind"])
+    what = tool_name or method or "this message"
+    if inspection:
+        token_checks(ann, inspection)
+    if auth == "invalid":
+        check(ann, "access token", False, f"rejected ({(inspection or {}).get('error') or 'invalid'}) → 401 + WWW-Authenticate")
+    elif auth == "none":
+        check(ann, "access token", False if needs_auth else None,
+              f"none, but {what} needs the user's account → 401 + WWW-Authenticate" if needs_auth
+              else f"none — {what} works without one ({mode} mode)")
     if auth == "invalid":
         reason = (inspection or {}).get("error") or "invalid"
         ann.update(summary=f"401 · token rejected ({reason})", notes=[
@@ -331,6 +350,9 @@ async def mcp_post(request: Request):
               [f"{app} has to follow the challenge (OAuth discovery → sign-in) before it can retry this call."]),
         ])
         return challenge(401, "invalid_token", "Authentication required for this tool")
+    if needs_auth and auth == "valid":
+        check(ann, "scope", SCOPE_FILES_READ in str(claims.get("scope", "")).split(),
+              f"token scope {claims.get('scope')!r} — {what} needs {SCOPE_FILES_READ}")
     if needs_auth and SCOPE_FILES_READ not in str(claims.get("scope", "")).split():
         ann.update(summary="403 · insufficient_scope", notes=["Token is valid but lacks files:read → 403 step-up challenge."])
         return challenge(403, "insufficient_scope", "This tool needs the files:read scope")

@@ -73,7 +73,7 @@ export function LaneModal({ laneKey, brand, entries, onClose }: LaneModalProps) 
         selected.role === 'prompt' ? (
           <GhostDetail row={selected.row} onOpenEvent={(row) => setSelected({ row, role: 'exchange' })} />
         ) : (
-          <EventDetail row={selected.row} defaultTab="exchange" />
+          <EventDetail row={selected.row} defaultTab="overview" />
         )
       ) : (
         <div className="lane-modal">
