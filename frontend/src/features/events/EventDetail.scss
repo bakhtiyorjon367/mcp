@@ -129,3 +129,18 @@
 .http-part__note {
   font-size: var(--fs-xs);
 }
+
+.event-detail__raw {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.event-detail__raw-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}

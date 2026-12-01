@@ -23,12 +23,17 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'raw', label: 'Raw' },
 ];
 
-/** Everything about one event. Samples carry their payload; live rows load GET /api/events/{id}. */
-export function EventDetail({ row, defaultTab = 'overview' }: { row: EventRow; defaultTab?: Tab }) {
+/** Which message of the exchange an arrow carried: the request, or the reply on the way back. */
+export type Focus = 'request' | 'response';
+
+/** Everything about one event. Samples carry their payload; live rows load GET /api/events/{id}.
+ *  With `focus` (opened from an arrow), Raw shows just the message that travelled on that arrow. */
+export function EventDetail({ row, defaultTab = 'overview', focus }: { row: EventRow; defaultTab?: Tab; focus?: Focus }) {
   const remote = useApi<EventFull>(row.full ? null : `/api/events/${encodeURIComponent(row.id)}`);
   const full = row.full ?? remote.data;
   const event = full ?? row;
   const [tab, setTab] = useState<Tab>(defaultTab);
+  const [wholeExchange, setWholeExchange] = useState(false);
   const uid = useId();
   const now = useNow(10_000);
   const tokenCount = full
@@ -61,8 +66,8 @@ export function EventDetail({ row, defaultTab = 'overview' }: { row: EventRow; d
           </span>
         </div>
         <FlowArrow
-          from={nodeName(event.from, brandOf(event) ?? 'anthropic')}
-          to={nodeName(event.to, brandOf(event) ?? 'anthropic')}
+          from={nodeName(focus === 'response' ? event.to : event.from, brandOf(event) ?? 'anthropic')}
+          to={nodeName(focus === 'response' ? event.from : event.to, brandOf(event) ?? 'anthropic')}
           ghost={!event.observed}
         />
       </div>
@@ -101,7 +106,17 @@ export function EventDetail({ row, defaultTab = 'overview' }: { row: EventRow; d
             ),
           )}
         {tab === 'token' && needsFull((f) => <Tokens full={f} />)}
-        {tab === 'raw' && <JsonView value={full ?? row} />}
+        {tab === 'raw' &&
+          (focus
+            ? needsFull((f) => (
+                <RawMessage
+                  full={f}
+                  focus={focus}
+                  whole={wholeExchange}
+                  onToggle={() => setWholeExchange((w) => !w)}
+                />
+              ))
+            : <JsonView value={full ?? row} />)}
       </div>
     </div>
   );
@@ -240,6 +255,33 @@ function PairTable({ title, rows }: { title: string; rows: [string, string][] })
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+/** Raw view from an arrow: the one HTTP message that travelled on it, fully unfolded. */
+function RawMessage({ full, focus, whole, onToggle }: { full: EventFull; focus: Focus; whole: boolean; onToggle: () => void }) {
+  const part = full[focus];
+  const what = focus === 'response' ? 'the reply chuncheon.uz sent back' : 'the request that reached chuncheon.uz';
+  return (
+    <div className="event-detail__raw">
+      <div className="event-detail__raw-bar">
+        <span className="muted">{whole ? 'The whole exchange: request, reply and the server’s notes' : `On this arrow: ${what}`}</span>
+        <button type="button" className="btn btn--sm btn--ghost" onClick={onToggle}>
+          {whole ? 'Only this arrow' : 'Whole exchange'}
+        </button>
+      </div>
+      {whole ? (
+        <JsonView value={full} />
+      ) : part ? (
+        <JsonView value={part} expandAll />
+      ) : (
+        <p className="muted">
+          {full.observed
+            ? 'No response was recorded for this request.'
+            : 'Reconstructed hop — chuncheon.uz never sees this request, so there is no response to show.'}
+        </p>
+      )}
     </div>
   );
 }
