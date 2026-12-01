@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import secrets
 import time
 from pathlib import Path
@@ -77,8 +78,17 @@ class KeyRing:
             )
             path.chmod(0o600)
         self.public_key = self.private_key.public_key()
+        self._derived: dict[str, bytes] = {}
         der = self.public_key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
         self.kid = b64url(hashlib.sha256(der).digest())[:16]
+
+    def derived_secret(self, purpose: str) -> bytes:
+        """A secret for one purpose, derived from the signing key — stable across restarts, like the key file."""
+        if purpose not in self._derived:
+            der = self.private_key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                                                 serialization.NoEncryption())
+            self._derived[purpose] = hmac.new(der, purpose.encode(), hashlib.sha256).digest()
+        return self._derived[purpose]
 
     def jwks(self) -> dict:
         numbers = self.public_key.public_numbers()

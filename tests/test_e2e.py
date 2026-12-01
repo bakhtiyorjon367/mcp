@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -34,6 +35,29 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+SERVER_ENV: dict[str, str] = {}   # the test server's environment, for starting a second process like it
+
+
+@contextlib.contextmanager
+def restarted_server():
+    """A second server process with the same signing key and database but empty memory — like after a deploy."""
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}"
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port), "--log-level", "warning"],
+                            cwd=ROOT, env={**SERVER_ENV, "PUBLIC_BASE_URL": url})
+    try:
+        for _ in range(100):
+            try:
+                if httpx.get(f"{url}/healthz").status_code == 200:
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.1)
+        yield url
+    finally:
+        proc.terminate()
+        proc.wait(10)
+
+
 @pytest.fixture(scope="session")
 def base(tmp_path_factory):
     port = _free_port()
@@ -41,6 +65,7 @@ def base(tmp_path_factory):
     env = {**os.environ, "PUBLIC_BASE_URL": url, "MONGO_DB": "mcp_auth_lab_test", "SEED_USER_PASSWORD": PASSWORD,
            "SEED_ADMIN_PASSWORD": "test-admin-pass", "ACCESS_TOKEN_TTL": "900", "MCP_AUTH_MODE": "lazy",
            "JWT_PRIVATE_KEY_FILE": str(tmp_path_factory.mktemp("keys") / "k.pem")}
+    SERVER_ENV.update(env)
     subprocess.run([sys.executable, "-c", "import pymongo; pymongo.MongoClient().drop_database('mcp_auth_lab_test')"],
                    check=True, env=env)
     proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port), "--log-level", "warning"],
@@ -362,6 +387,24 @@ def test_gemini_style_client(base):
     token_event = next(e for e in events if e["step"] == "oauth.token" and e["client_id"] == client_id)
     detail = admin.get(f"/api/events/{token_event['id']}").json()
     assert any(c["name"] == "client" and c["ok"] and "client_secret_post" in c["detail"] for c in detail["checks"])
+
+
+def test_legacy_session_survives_a_restart(base):
+    """Mcp-Session-Id is signed: after a restart the server rebuilds the session instead of answering 404 (which
+    made every Gemini backend re-initialize after each deploy). Forged and ended sessions still get 404."""
+    init = rpc("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "google", "version": "1"})
+    r = httpx.post(f"{base}/mcp", json=init, headers={"user-agent": "Google"})
+    sid = r.headers["mcp-session-id"]
+    assert sid.startswith("ms1.") and sid.count(".") == 2
+    h = {"Mcp-Session-Id": sid, "MCP-Protocol-Version": "2025-06-18", "user-agent": "Google"}
+    forged = {**h, "Mcp-Session-Id": sid[:-1] + ("A" if sid[-1] != "A" else "B")}
+    assert httpx.post(f"{base}/mcp", json=rpc("tools/list", 2), headers=forged).status_code == 404
+
+    with restarted_server() as after_restart:
+        r = httpx.post(f"{after_restart}/mcp", json=rpc("tools/list", 3), headers=h)
+        assert r.status_code == 200 and [t["name"] for t in r.json()["result"]["tools"]], r.text
+        assert httpx.delete(f"{after_restart}/mcp", headers=h).status_code == 200
+        assert httpx.post(f"{after_restart}/mcp", json=rpc("tools/list", 4), headers=h).status_code == 404   # ended
 
 
 def test_sign_in_probe_and_redirected_post(base):

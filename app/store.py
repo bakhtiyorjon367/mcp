@@ -86,6 +86,11 @@ class GoogleState:
     created_at: float
 
 
+def short_session_id(session_id: str) -> str:
+    """For display: signed ids (ms1.<payload>.<signature>) all start alike, so show part of the signature."""
+    return (session_id.rsplit(".", 1)[-1] if session_id.startswith("ms1.") else session_id)[:8] + "…"
+
+
 @dataclass
 class LegacyMcpSession:
     id: str
@@ -107,6 +112,7 @@ class MemoryStore:
     codes: dict[str, AuthCode] = field(default_factory=dict)
     google_states: dict[str, GoogleState] = field(default_factory=dict)
     mcp_sessions: dict[str, LegacyMcpSession] = field(default_factory=dict)
+    ended_mcp_sessions: dict[str, float] = field(default_factory=dict)   # id → when it was ended (never rebuilt)
     revoked_jtis: dict[str, float] = field(default_factory=dict)
     revoked_sids: dict[str, float] = field(default_factory=dict)
     settings: dict[str, Any] = field(default_factory=dict)
@@ -127,6 +133,8 @@ class MemoryStore:
             del self.google_states[state]
         for mid in [k for k, m in self.mcp_sessions.items() if (m.last_seen or m.created_at) < now - 6 * 3600]:
             del self.mcp_sessions[mid]
+        for mid in [k for k, ended in self.ended_mcp_sessions.items() if ended < now - 24 * 3600]:
+            del self.ended_mcp_sessions[mid]
         for jti in [k for k, exp in self.revoked_jtis.items() if exp < now]:
             del self.revoked_jtis[jti]
         for sid in [k for k, until in self.revoked_sids.items() if until < now]:

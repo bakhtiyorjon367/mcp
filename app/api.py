@@ -20,6 +20,7 @@ from .db import UserError, create_user, update_user, user_public, user_ref, utcn
 from .deps import browser_session, load_user, origin_of, rt, settings_now
 from .events import iso, openai_ranges_info
 from .files import FileError, delete_file, file_info, find_file, list_files, quota, read_text, save_file
+from .store import short_session_id
 from .tokens import inspect_token
 
 router = APIRouter(prefix="/api")
@@ -315,7 +316,7 @@ async def sessions(request: Request):
         "scope": f.scope, "redirect_host": urlsplit(f.redirect_uri).hostname or f.redirect_uri,
     } for f in mem.flows.values() if mine(f.user_id)]
     mcp = [{
-        "id_short": m.id[:8] + "…", "protocol_version": m.protocol_version, "client_info": m.client_info,
+        "id_short": short_session_id(m.id), "protocol_version": m.protocol_version, "client_info": m.client_info,
         "username": m.username, "created_at": iso(m.created_at), "last_seen": iso(m.last_seen or m.created_at),
         "requests": m.requests,
     } for m in mem.mcp_sessions.values() if mine(m.user_id)]
@@ -596,6 +597,7 @@ async def users_delete(request: Request, user_id: str):
         runtime.hub.end_session(sid)
     for key in [k for k, m in mem.mcp_sessions.items() if m.user_id == uid]:
         del mem.mcp_sessions[key]
+        mem.ended_mcp_sessions[key] = time.time()
     for key in [k for k, c in mem.codes.items() if c.user_id == uid]:
         del mem.codes[key]
     # app connections: no more refreshes, and in-date access tokens are refused

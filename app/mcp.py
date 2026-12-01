@@ -17,9 +17,11 @@ Authorization (this endpoint is an OAuth 2.1 *resource server*):
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
+import secrets
 import time
-import uuid
 from dataclasses import dataclass
 
 from fastapi import APIRouter, Request
@@ -29,9 +31,9 @@ from .config import (ALL_PROTOCOL_VERSIONS, LEGACY_PROTOCOL_VERSIONS, MODERN_PRO
                      config)
 from .db import user_ref
 from .deps import load_user, origin_of, rt, settings_now, token_revocation
-from .events import app_names, check, lab, token_checks
+from .events import app_names, check, lab, stored, token_checks
 from .files import find_file, list_files, read_text
-from .store import LegacyMcpSession
+from .store import LegacyMcpSession, short_session_id
 from .tokens import inspect_token
 
 router = APIRouter()
@@ -194,7 +196,7 @@ async def run_tool(name: str, args: dict, caller: Caller) -> tuple[dict, str]:
                              for c in (caller.inspection or {}).get("checks", [])],
             "client": {"clientInfo": caller.client_info, "protocol_era": caller.era,
                        "protocol_version": caller.protocol_version,
-                       "mcp_session_id": (caller.session_id[:8] + "…") if caller.session_id else None},
+                       "mcp_session_id": short_session_id(caller.session_id) if caller.session_id else None},
             "request_origin": {k: (caller.origin or {}).get(k) for k in ("label", "ip", "user_agent")},
             "note": ("You are signed in: every MCP request carries 'Authorization: Bearer <JWT>' and this server "
                      "verifies its signature, audience and expiry locally."
@@ -244,6 +246,69 @@ async def run_tool(name: str, args: dict, caller: Caller) -> tuple[dict, str]:
         return text_result(f"{header}\n\n{text[offset:end]}"), f"read_file {doc['filename']} → {end - offset:,} chars"
 
     raise KeyError(name)
+
+
+# ---------------------------------------------------------------- legacy session ids
+
+SESSION_ID_VERSION = "ms1"
+SESSION_RESTORE_WINDOW = 24 * 3600   # older session ids are not rebuilt after a restart
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _session_signature(body: str) -> str:
+    key = rt().keys.derived_secret("mcp-session-id")
+    return _b64(hmac.new(key, body.encode(), hashlib.sha256).digest())
+
+
+def new_session_id(protocol_version: str, client_info: dict | None) -> str:
+    """Mcp-Session-Id = ms1.<payload>.<signature>; payload = nonce, created, protocol version, client name.
+
+    Sessions live in memory, and a restart (every deploy) used to forget them: each client's next request got
+    a 404 and had to start over with initialize. A signed id lets the restarted server rebuild the session
+    instead. It grants nothing — every request is still checked against its own Bearer token."""
+    payload = {"n": secrets.token_urlsafe(12), "t": int(time.time()), "v": protocol_version,
+               "c": str((client_info or {}).get("name") or "")[:40]}
+    body = _b64(json.dumps(payload, separators=(",", ":")).encode())
+    return f"{SESSION_ID_VERSION}.{body}.{_session_signature(body)}"
+
+
+def signed_session_payload(session_id: str) -> dict | None:
+    """The payload of a session id this server issued and that is still young enough, else None."""
+    parts = session_id.split(".")
+    if len(parts) != 3 or parts[0] != SESSION_ID_VERSION or not hmac.compare_digest(parts[2], _session_signature(parts[1])):
+        return None
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or time.time() - float(payload.get("t", 0)) > SESSION_RESTORE_WINDOW:
+        return None
+    return payload
+
+
+def restore_session(session_id: str, request: Request, ann: dict) -> LegacyMcpSession | None:
+    """A session id that isn't in memory: rebuild it if this server signed it (it restarted), else None → 404."""
+    mem = rt().mem
+    if session_id in mem.ended_mcp_sessions:
+        check(ann, "Mcp-Session-Id", False, "this session was ended (DELETE or a revoked connection) → 404")
+        return None
+    payload = signed_session_payload(session_id)
+    if not payload:
+        check(ann, "Mcp-Session-Id", False, f"not issued by this server, or older than {SESSION_RESTORE_WINDOW // 3600} h "
+              "→ 404: the client starts over with initialize")
+        return None
+    session = LegacyMcpSession(id=session_id, protocol_version=str(payload.get("v")),
+                               client_info={"name": payload["c"]} if payload.get("c") else None, capabilities=None,
+                               created_at=float(payload["t"]), origin_label=origin_of(request)["label"],
+                               last_seen=time.time())
+    mem.mcp_sessions[session_id] = session
+    check(ann, "Mcp-Session-Id", True, "not in memory (the server restarted), but its signature is this server's "
+          "→ session rebuilt, no 404")
+    stored(ann, "MCP session", f"{short_session_id(session_id)} rebuilt in server memory (protocol {session.protocol_version})")
+    return session
 
 
 # ---------------------------------------------------------------- endpoint
@@ -310,7 +375,9 @@ async def mcp_post(request: Request):
                title=f"{method} · {tool_name}" if tool_name else (method or "JSON-RPC response from client"))
 
     session_id = request.headers.get("mcp-session-id")
-    session = rt().mem.mcp_sessions.get(session_id or "") if not modern_version else None
+    session = None
+    if session_id and not modern_version:
+        session = rt().mem.mcp_sessions.get(session_id) or restore_session(session_id, request, ann)
     client_info = meta.get(META_CLIENT_INFO) or (params.get("clientInfo") if method == "initialize" else None) \
         or (session.client_info if session else None)
     ann["client_info"] = client_info
@@ -375,7 +442,7 @@ def legacy_initialize(request: Request, message: dict, params: dict, caller: Cal
     requested = params.get("protocolVersion")
     negotiated = requested if requested in LEGACY_PROTOCOL_VERSIONS else LEGACY_PROTOCOL_VERSIONS[0]
     now = time.time()
-    session = LegacyMcpSession(id=uuid.uuid4().hex, protocol_version=negotiated, client_info=params.get("clientInfo"),
+    session = LegacyMcpSession(id=new_session_id(negotiated, params.get("clientInfo")), protocol_version=negotiated, client_info=params.get("clientInfo"),
                                capabilities=params.get("capabilities"), created_at=now, last_seen=now, requests=1,
                                origin_label=(caller.origin or {}).get("label", ""),
                                user_id=str(caller.user["_id"]) if caller.user else None,
@@ -383,9 +450,10 @@ def legacy_initialize(request: Request, message: dict, params: dict, caller: Cal
     rt().mem.mcp_sessions[session.id] = session
     name = (params.get("clientInfo") or {}).get("name", "client")
     ann.update(era="legacy", protocol_version=negotiated,
-               summary=f"200 · {name} · protocol {negotiated} · session {session.id[:8]}…", notes=[
+               summary=f"200 · {name} · protocol {negotiated} · session {short_session_id(session.id)}", notes=[
         f"Legacy handshake: {name} asked for protocol {requested}; the server answered {negotiated}.",
-        f"The server minted Mcp-Session-Id {session.id[:8]}… — it lives only in this server's memory.",
+        f"The server minted Mcp-Session-Id {short_session_id(session.id)} — kept in memory, and signed so a restarted "
+        "server can rebuild it instead of answering 404.",
         "Next the client sends notifications/initialized, then tools/list. (Protocol 2026-07-28 drops all of this.)",
         "No token needed here in lazy mode." if caller.auth == "none" else f"Token present: {caller.user['username']}.",
     ])
@@ -402,7 +470,7 @@ async def legacy_request(request: Request, message: dict, method, params: dict, 
     header_version = request.headers.get("mcp-protocol-version")
     if session_id and not session:
         ann.update(summary="404 · unknown Mcp-Session-Id", notes=[
-            "This Mcp-Session-Id is not in memory (server restarted, or the session was deleted).",
+            "This Mcp-Session-Id is unknown: not issued by this server, older than 24 h, or ended with DELETE.",
             "Per the 2025 spec the client must start over with initialize.",
         ])
         return rpc_error(rid, -32001, "Session not found — send initialize again", status=404)
@@ -432,7 +500,7 @@ async def legacy_request(request: Request, message: dict, method, params: dict, 
             "The client sent a JSON-RPC response; this server never sends requests, so it is ignored."])
         return Response(status_code=202)
 
-    ann.setdefault("notes", []).append(f"Legacy request inside session {session.id[:8]}… (protocol {session.protocol_version}).")
+    ann.setdefault("notes", []).append(f"Legacy request inside session {short_session_id(session.id)} (protocol {session.protocol_version}).")
     if method == "ping":
         return rpc_result(rid, {})
     if method == "tools/list":
@@ -547,6 +615,11 @@ async def mcp_delete(request: Request):
     session_id = request.headers.get("mcp-session-id")
     if not session_id:
         return Response(status_code=405, headers={"Allow": "POST"})
-    session = rt().mem.mcp_sessions.pop(session_id, None)
-    ann["notes"] = [f"Legacy session {session_id[:8]}… {'removed from memory' if session else 'was not found'}."]
-    return Response(status_code=200 if session else 404)
+    mem = rt().mem
+    session = mem.mcp_sessions.pop(session_id, None)
+    known = session is not None or (session_id not in mem.ended_mcp_sessions and signed_session_payload(session_id) is not None)
+    if known:
+        mem.ended_mcp_sessions[session_id] = time.time()   # ended stays ended: never rebuilt from its signature
+        stored(ann, "MCP session", f"{short_session_id(session_id)} ended — the client starts a new one with initialize")
+    ann["notes"] = [f"Legacy session {short_session_id(session_id)} {'ended' if known else 'was not found'}."]
+    return Response(status_code=200 if known else 404)
