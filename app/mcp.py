@@ -347,6 +347,9 @@ async def mcp_post(request: Request):
                if mode == "lazy" else "Claude now starts OAuth discovery and opens the sign-in popup.",
                "A 200 with isError:true would NOT trigger Claude's sign-in — only a transport-level 401 does."]
               if app == "Claude" else
+              ["Gemini doesn't open a sign-in popup from the chat: it reports the tool as not authorized "
+               "(TOOL_AUTHORIZATION_STATUS_NOT_SET) and you connect the app in Gemini's settings, then it retries."]
+              if app == "Gemini" else
               [f"{app} has to follow the challenge (OAuth discovery → sign-in) before it can retry this call."]),
         ])
         return challenge(401, "invalid_token", "Authentication required for this tool")

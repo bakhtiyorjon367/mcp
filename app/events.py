@@ -34,8 +34,18 @@ MAX_STRING_CHARS = 6000             # long strings inside stored payloads get sh
 ANTHROPIC_NETS = [ipaddress.ip_network(r) for r in ANTHROPIC_EGRESS_RANGES]
 
 # Callers drawn on the diagram's top node: the AI provider's cloud that runs the model and the MCP
-# client (Anthropic for Claude, OpenAI for ChatGPT). Events keep the node id "anthropic" for it.
-CLOUD_KINDS = ("anthropic", "openai")
+# client (Anthropic for Claude, OpenAI for ChatGPT, Google for Gemini). Events keep the node id
+# "anthropic" for it.
+CLOUD_KINDS = ("anthropic", "openai", "google")
+
+# Gemini calls from Google's own address blocks (not Google Cloud customers' ranges). Its MCP client
+# sends the user-agent "Google"; its OAuth client (DCR /register, /token) sends "OpenAuth".
+GOOGLE_NETS = [ipaddress.ip_network(r) for r in (
+    "66.249.64.0/19", "108.177.0.0/17", "64.233.160.0/19", "66.102.0.0/20", "72.14.192.0/18", "74.125.0.0/16",
+    "173.194.0.0/16", "209.85.128.0/17", "216.58.192.0/19", "216.239.32.0/19", "172.217.0.0/16", "142.250.0.0/15",
+    "2001:4860::/32", "2404:6800::/32", "2607:f8b0::/32", "2a00:1450::/32",
+)]
+GEMINI_USER_AGENTS = ("google", "openauth")
 
 # OpenAI publishes the addresses ChatGPT apps (connectors) call from — ~400 prefixes, so they ship as a
 # snapshot file and refresh_openai_ranges() swaps in the current list when the server starts.
@@ -87,6 +97,7 @@ def openai_ranges_info() -> dict:
 APP_NAMES = {
     "anthropic": ("Claude", "Anthropic's cloud"),
     "openai": ("ChatGPT", "OpenAI's cloud"),
+    "google": ("Gemini", "Google's cloud"),
     "claude-code": ("Claude Code", "your machine"),
 }
 
@@ -103,6 +114,8 @@ def app_names(origin_kind: str | None = None, client_id: str | None = None,
         return APP_NAMES["openai"]
     if "claude" in text or "anthropic" in text:
         return APP_NAMES["anthropic"]
+    if "gemini" in text or (client_name or "").strip().lower() == "google":   # Gemini registers as "Google"
+        return APP_NAMES["google"]
     return (client_name or "The client"), "the client's backend"
 
 
@@ -195,6 +208,10 @@ def classify_origin(ip: str | None, ua: str | None, client_info: dict | None = N
         kind, label = "anthropic", "Anthropic cloud (by user-agent; IP outside the published range)"
     elif ua_l.startswith(("openai-mcp", "openai-connectors")) or "chatgpt" in name or name.startswith("openai"):
         kind, label = "openai", "OpenAI cloud (by user-agent; IP not in OpenAI's published list)"
+    elif addr and any(addr in net for net in GOOGLE_NETS) and (ua_l in GEMINI_USER_AGENTS or "gemini" in name):
+        kind, label = "google", "Google cloud (Gemini)"
+    elif ua_l == "google" or "gemini" in name:
+        kind, label = "google", "Google cloud (Gemini · by user-agent; IP outside Google's address blocks)"
     elif "claude-code" in name or "claude code" in name or "claude-code" in ua_l:
         kind, label = "claude-code", "Claude Code (direct from your machine)"
     elif "inspector" in name or "inspector" in ua_l:

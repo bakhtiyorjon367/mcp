@@ -67,13 +67,20 @@ function infoFor(id: string, config: PublicConfig, brand: Brand): InfoContent {
             <p>
               {brand === 'openai'
                 ? `Where ChatGPT runs. ChatGPT apps (connectors) are called from OpenAI's cloud — so ${host} sees requests from OpenAI's addresses, not from your device.`
-                : `Where Claude runs. For claude.ai, Claude Desktop and the mobile apps, remote connectors are called from Anthropic's cloud — so ${host} sees requests from Anthropic's IP ranges, not from your device.`}
+                : brand === 'google'
+                  ? `Where Gemini runs. Gemini's custom apps are called from Google's cloud — so ${host} sees requests from Google's own addresses (user-agent "Google" for MCP, "OpenAuth" for sign-in), not from your device.`
+                  : `Where Claude runs. For claude.ai, Claude Desktop and the mobile apps, remote connectors are called from Anthropic's cloud — so ${host} sees requests from Anthropic's IP ranges, not from your device.`}
             </p>
-            <p>This box shows whichever cloud sent the latest traffic: Claude and ChatGPT reach your server the same way.</p>
+            <p>
+              This box shows whichever cloud sent the latest traffic: Claude, ChatGPT and Gemini reach your server the
+              same way.
+            </p>
             <p className="muted">
               Anthropic's egress ranges: {config.anthropic_egress_ranges.join(', ') || '—'}
               <br />
               OpenAI's published list: {config.openai_egress.prefixes || '—'} prefixes ({config.openai_egress.source})
+              <br />
+              Google (Gemini): Google's own address blocks, with user-agent “Google” or “OpenAuth”
             </p>
           </>
         ),
@@ -84,7 +91,7 @@ function infoFor(id: string, config: PublicConfig, brand: Brand): InfoContent {
         body: (
           <>
             <p>
-              The app you type into. With a remote {brand === 'openai' ? 'app' : 'connector'} it never talks to{' '}
+              The app you type into. With a remote {brand === 'anthropic' ? 'connector' : 'app'} it never talks to{' '}
               {host}/mcp itself: {words.cloud}'s cloud is the MCP client. The only direct contact between your device
               and {host} is the sign-in popup in your browser.
             </p>
@@ -240,7 +247,7 @@ export function RemotePane() {
   );
 
   const lanes = useMemo(() => buildLaneIndex(rows), [rows]);
-  // The top node is the cloud whose traffic came last (Anthropic for Claude, OpenAI for ChatGPT).
+  // The top node is the cloud whose traffic came last (Anthropic for Claude, OpenAI for ChatGPT, Google for Gemini).
   const brand = useMemo(() => latestBrand(rows), [rows]);
   const words = BRANDS[brand];
 

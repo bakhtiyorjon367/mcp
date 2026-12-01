@@ -15,7 +15,7 @@ All JSON errors look like `{ "error": "<code>", "detail": "<human message>" }`.
 
 ```ts
 export type NodeId = "client" | "anthropic" | "oauth" | "mcp" | "google" | "dashboard";
-export type OriginKind = "anthropic" | "openai" | "claude-code" | "inspector" | "browser" | "script" | "unknown";
+export type OriginKind = "anthropic" | "openai" | "google" | "claude-code" | "inspector" | "browser" | "script" | "unknown";
 // "anthropic" / "openai": the AI provider's cloud (by published IP ranges, else by user-agent). Both are drawn on the
 // top node, whose id stays "anthropic"; the UI names it after the newest event's cloud (Anthropic or OpenAI).
 export type EventKind = "discovery" | "oauth" | "login" | "google" | "mcp" | "dashboard";

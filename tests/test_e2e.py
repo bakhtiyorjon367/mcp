@@ -293,6 +293,13 @@ def test_origin_classification():
     assert classify_origin("160.79.106.18", "python-httpx/0.28.1")["kind"] == "anthropic"
     assert classify_origin("203.0.113.9", "python-httpx/0.28.1")["kind"] == "script"
     assert classify_origin("2001:db8::1", "curl/8.7.1")["kind"] == "script"                    # v6 vs v4 lists
+    # Gemini: its MCP client says "Google", its OAuth client "OpenAuth", both from Google's own address blocks
+    assert classify_origin("66.249.82.166", "Google")["kind"] == "google"
+    assert classify_origin("108.177.69.136", "OpenAuth")["kind"] == "google"
+    assert classify_origin("203.0.113.9", "Google")["kind"] == "google"                        # by user-agent
+    assert classify_origin("203.0.113.9", "OpenAuth")["kind"] == "script"                      # needs Google's IPs
+    googlebot = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+    assert classify_origin("66.249.66.1", googlebot)["kind"] == "browser"                       # a crawler isn't Gemini
 
 
 def test_chatgpt_style_client(base):
@@ -328,6 +335,33 @@ def test_chatgpt_style_client(base):
     assert token_event["origin"]["kind"] == "openai" and token_event["from"] == "anthropic"
     mcp_event = next(e for e in events if e["step"] == "mcp.initialize" and e["origin"]["kind"] == "openai")
     assert (mcp_event["from"], mcp_event["to"], mcp_event["status"]) == ("anthropic", "mcp", 200)
+
+
+def test_gemini_style_client(base):
+    """Gemini: registers with DCR as "Google" (with a client secret), OAuth calls say "OpenAuth", MCP calls say "Google"."""
+    redirect = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test"
+    oauth_ua, mcp_ua = {"user-agent": "OpenAuth"}, {"user-agent": "Google"}
+    reg = httpx.post(f"{base}/register", headers=oauth_ua, json={
+        "client_name": "Google", "redirect_uris": [redirect], "grant_types": ["authorization_code", "refresh_token"],
+        "token_endpoint_auth_method": "client_secret_post"})
+    assert reg.status_code == 201, reg.text
+    client_id, secret = reg.json()["client_id"], reg.json()["client_secret"]
+    code, verifier, _ = sign_in_via_popup(base, client_id, redirect, username="jisoo")
+    tok = httpx.post(f"{base}/token", headers=oauth_ua, data={
+        "grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "code_verifier": verifier,
+        "client_id": client_id, "client_secret": secret})
+    assert tok.status_code == 200, tok.text
+    init = rpc("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "google", "version": "1"})
+    r = httpx.post(f"{base}/mcp", json=init, headers={**mcp_ua, "Authorization": f"Bearer {tok.json()['access_token']}"})
+    assert r.status_code == 200, r.text
+
+    admin = admin_browser(base)
+    events = admin.get("/api/events").json()["events"]
+    mcp_event = next(e for e in events if e["step"] == "mcp.initialize" and e["origin"]["kind"] == "google")
+    assert (mcp_event["from"], mcp_event["to"], mcp_event["status"]) == ("anthropic", "mcp", 200)   # drawn from the cloud
+    token_event = next(e for e in events if e["step"] == "oauth.token" and e["client_id"] == client_id)
+    detail = admin.get(f"/api/events/{token_event['id']}").json()
+    assert any(c["name"] == "client" and c["ok"] and "client_secret_post" in c["detail"] for c in detail["checks"])
 
 
 def test_sign_in_probe_and_redirected_post(base):

@@ -7,7 +7,7 @@ export const NODE_LABEL: Record<NodeId, string> = {
   anthropic: 'Anthropic',
   oauth: 'OAuth server',
   mcp: 'HTTPS MCP',
-  google: 'Google',
+  google: 'Google sign-in',
   dashboard: 'Dashboard',
 };
 
@@ -23,6 +23,7 @@ export const KIND_LABEL: Record<EventKind, string> = {
 export const ORIGIN_LABEL: Record<OriginKind, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
+  google: 'Google (Gemini)',
   'claude-code': 'Claude Code',
   inspector: 'Inspector',
   browser: 'Browser',

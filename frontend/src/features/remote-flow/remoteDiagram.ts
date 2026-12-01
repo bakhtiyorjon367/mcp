@@ -50,8 +50,8 @@ const LANE_TEXT: Record<string, { label: string; detail: string }> = {
     label: 'OAuth → {cloud}',
     detail: "Your MCP server fetches {app}'s client metadata document (CIMD) to check who is asking",
   },
-  'oauth>google': { label: 'OAuth → Google', detail: "Server-to-server: swap Google's code for an ID token" },
-  'client>google': { label: 'Browser → Google', detail: "Google's own sign-in page — not visible to the MCP server" },
+  'oauth>google': { label: 'OAuth → Google sign-in', detail: "Server-to-server: swap Google's code for an ID token" },
+  'client>google': { label: 'Browser → Google sign-in', detail: "Google's own sign-in page — not visible to the MCP server" },
 };
 
 /** A lane's name and description, worded for the cloud on the top node. */
@@ -73,7 +73,7 @@ export interface LaneEntry {
 /** Observed tools/call relayed by a cloud (Anthropic, OpenAI): wrapped in a ghost chat exchange (prompt up, answer back). */
 export function isPromptWrapped(row: EventRow): boolean {
   return (
-    row.observed && row.step === 'mcp.tools/call' && (row.origin.kind === 'anthropic' || row.origin.kind === 'openai')
+    row.observed && row.step === 'mcp.tools/call' && (row.origin.kind === 'anthropic' || row.origin.kind === 'openai' || row.origin.kind === 'google')
   );
 }
 
@@ -198,7 +198,9 @@ export function hopsForEvent(row: EventRow): Hop[] {
         row.status === 401
           ? brand === 'anthropic'
             ? 'Claude shows a "Connect" button in your app (not visible to the MCP server)'
-            : `${words.app} has to sign in before it can retry (not visible to the MCP server)`
+            : brand === 'google'
+              ? "Gemini says the app isn't authorized — connect it in Gemini's settings (not visible to the MCP server)"
+              : `${words.app} has to sign in before it can retry (not visible to the MCP server)`
           : `${words.app}'s answer streams back to your app (not visible to the MCP server)`,
     });
   }

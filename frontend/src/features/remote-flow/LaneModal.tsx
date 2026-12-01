@@ -19,8 +19,12 @@ import './LaneModal.scss';
 function ghostText(laneKey: string, brand: Brand): string[] {
   const { cloud } = BRANDS[brand];
   if (laneKey === 'client>anthropic') {
-    const where = brand === 'openai' ? 'ChatGPT (web, desktop or mobile)' : 'claude.ai, Claude Desktop or the mobile app';
-    const tools = brand === 'openai' ? "the app's tool list" : "the connector's tool list";
+    const where = {
+      anthropic: 'claude.ai, Claude Desktop or the mobile app',
+      openai: 'ChatGPT (web, desktop or mobile)',
+      google: 'Gemini (web or mobile)',
+    }[brand];
+    const tools = brand === 'anthropic' ? "the connector's tool list" : "the app's tool list";
     return [
       `When you chat in ${where}, your message, the conversation so far and ${tools} go to ${cloud}, where the model runs. The answer streams back on the same connection.`,
       `chuncheon.uz never sees this exchange. It only sees what ${cloud}'s MCP client sends in between — the tools/call on the ${cloud} → HTTPS MCP arrow.`,
@@ -195,7 +199,15 @@ function GhostDetail({ row, onOpenEvent }: { row: EventRow; onOpenEvent: (row: E
   );
 
   let response: ReactNode;
-  if (needsSignIn) {
+  if (needsSignIn && brand === 'google') {
+    response = (
+      <p>
+        The server answered <strong>401</strong>. Gemini doesn't open a sign-in popup from the chat: it says the app
+        isn't authorized (<code>TOOL_AUTHORIZATION_STATUS_NOT_SET</code>) and you connect it in Gemini's app settings,
+        which opens the sign-in page (Browser → OAuth). Then Gemini retries the call with a token.
+      </p>
+    );
+  } else if (needsSignIn) {
     response = anthropic ? (
       <p>
         The server answered <strong>401</strong>, so there is no answer to stream. Your app shows a card asking you to{' '}
@@ -268,7 +280,15 @@ function GhostDetail({ row, onOpenEvent }: { row: EventRow; onOpenEvent: (row: E
           ghost
           summary={
             <>
-              <span>{needsSignIn ? (anthropic ? '“Connect” card' : 'sign in first') : 'the answer, streamed'}</span>
+              <span>
+                {needsSignIn
+                  ? anthropic
+                    ? '“Connect” card'
+                    : brand === 'google'
+                      ? 'connect it in settings'
+                      : 'sign in first'
+                  : 'the answer, streamed'}
+              </span>
               <StatusPill status={null} observed={false} />
             </>
           }

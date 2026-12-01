@@ -90,7 +90,7 @@ export const LiveLog = memo(function LiveLog(props: LiveLogProps) {
       {signedIn && rows.length === 0 && (
         <div className="empty">
           <strong>No traffic since you opened this page</strong>
-          Requests show up here as they happen; a reload starts empty. Ask Claude or ChatGPT to list your files (see
+          Requests show up here as they happen; a reload starts empty. Ask Claude, ChatGPT or Gemini to list your files (see
           Connect) — or replay a sample flow.
         </div>
       )}

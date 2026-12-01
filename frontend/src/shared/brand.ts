@@ -2,9 +2,9 @@ import { NODE_LABEL } from './labels';
 import type { EventSummary, NodeId } from './types';
 
 // Whose cloud sits on the remote diagram's top node. Claude's traffic comes from Anthropic's cloud,
-// ChatGPT's from OpenAI's — events use the node id "anthropic" for either.
+// ChatGPT's from OpenAI's, Gemini's from Google's — events use the node id "anthropic" for all three.
 
-export type Brand = 'anthropic' | 'openai';
+export type Brand = 'anthropic' | 'openai' | 'google';
 
 export interface BrandText {
   cloud: string; // "Anthropic"
@@ -32,16 +32,27 @@ export const BRANDS: Record<Brand, BrandText> = {
     model: "ChatGPT's model · cloud",
     host: 'chatgpt.com',
   },
+  google: {
+    cloud: 'Google',
+    server: 'Google Server',
+    app: 'Gemini',
+    apps: 'Web · Android · iPhone',
+    model: "Gemini's model · cloud",
+    host: 'oauth-redirect.googleusercontent.com',
+  },
 };
 
 type BrandSource = Pick<EventSummary, 'origin' | 'client_id' | 'client_name'>;
 
 /** Whose traffic an event is: by the caller's origin, else by the OAuth client it belongs to. */
 export function brandOf(event: BrandSource): Brand | null {
-  if (event.origin.kind === 'anthropic' || event.origin.kind === 'openai') return event.origin.kind;
+  const kind = event.origin.kind;
+  if (kind === 'anthropic' || kind === 'openai' || kind === 'google') return kind;
   const id = `${event.client_id ?? ''} ${event.client_name ?? ''}`.toLowerCase();
   if (id.includes('chatgpt') || id.includes('openai')) return 'openai';
   if (id.includes('claude') || id.includes('anthropic')) return 'anthropic';
+  // Gemini registers with DCR under the name "Google".
+  if (id.includes('gemini') || (event.client_name ?? '').trim().toLowerCase() === 'google') return 'google';
   return null;
 }
 

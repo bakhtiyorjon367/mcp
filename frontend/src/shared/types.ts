@@ -1,7 +1,7 @@
 // Shared types — copied verbatim from docs/CONTRACT.md §1 (keep in sync with the backend).
 
 export type NodeId = "client" | "anthropic" | "oauth" | "mcp" | "google" | "dashboard";
-export type OriginKind = "anthropic" | "openai" | "claude-code" | "inspector" | "browser" | "script" | "unknown";
+export type OriginKind = "anthropic" | "openai" | "google" | "claude-code" | "inspector" | "browser" | "script" | "unknown";
 export type EventKind = "discovery" | "oauth" | "login" | "google" | "mcp" | "dashboard";
 
 export interface UserRef {

@@ -18,6 +18,7 @@ export function KindBadge({ kind }: { kind: EventKind }) {
 const ORIGIN_ICON: Record<OriginKind, IconComponent> = {
   anthropic: IconCloud,
   openai: IconCloud,
+  google: IconCloud,
   'claude-code': IconTerminal,
   inspector: IconTerminal,
   browser: IconMonitor,
