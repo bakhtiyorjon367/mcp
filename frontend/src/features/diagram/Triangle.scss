@@ -197,6 +197,43 @@
   stroke: var(--k-ghost);
 }
 
+// The arrow an open note explains stays lit after its packet has gone.
+.tri__lane.is-noted {
+  opacity: 1;
+
+  .tri__lane-line {
+    stroke: var(--tone);
+    stroke-width: 2.4;
+  }
+}
+
+// ---- Open note: a card beside the arrow it explains, tied to it by a dotted leader ----
+.tri__note {
+  pointer-events: none;
+}
+
+.tri__note-leader {
+  stroke: var(--tone);
+  stroke-width: 1.1;
+  stroke-dasharray: 2 3;
+  opacity: 0.85;
+}
+
+.tri__note-dot {
+  fill: var(--tone);
+}
+
+.tri__note-box {
+  overflow: visible;
+}
+
+.tri__note-wrap {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+
 .tri__arrow {
   fill: var(--tone);
 

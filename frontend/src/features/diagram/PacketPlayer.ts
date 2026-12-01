@@ -32,6 +32,8 @@ export interface Hop {
   /** The arrow this hop rides ("caller>destination"). Defaults to "from>to"; when it is the reverse,
    *  the hop is the reply and the packet runs back along the caller's arrow. */
   lane?: string;
+  /** Dwell time on the destination for this hop (default: the player's holdMs). */
+  holdMs?: number;
   onStart?: () => void;
   onEnd?: () => void;
 }
@@ -203,7 +205,7 @@ export class PacketPlayer {
     // Reduced motion: no travelling dot, the lane just lights up for a moment.
     const travel = this.reduced ? Math.max(this.hopMs * 0.6, 380) : this.hopMs;
     this.travelMs = headless ? 60 : travel / speed;
-    this.holdMs = headless ? 20 : this.baseHoldMs / speed;
+    this.holdMs = headless ? 20 : (hop.holdMs ?? this.baseHoldMs) / speed;
     this.startedAt = now;
 
     this.store.set({ current: hop, touching: [hop.from], pending: backlog });

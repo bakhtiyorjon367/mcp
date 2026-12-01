@@ -8,17 +8,19 @@ import { useStore } from '../../shared/store';
 import type { EventKind, PublicConfig } from '../../shared/types';
 import { isAdmin, sessionStore } from '../auth/session';
 import { InfoModal, type InfoContent } from '../diagram/InfoModal';
-import { PacketPlayer } from '../diagram/PacketPlayer';
-import { Triangle, type DiagramEdge, type DiagramLane, type DiagramNode } from '../diagram/Triangle';
+import { laneKey, PacketPlayer, type Hop } from '../diagram/PacketPlayer';
+import { Triangle, type DiagramEdge, type DiagramLane, type DiagramNode, type DiagramNote } from '../diagram/Triangle';
 import { addSampleRow, eventsStore, onFreshEvent, serverNow, type EventRow } from '../events/live';
 import { LiveLog, ReplayMenu } from '../events/LiveLog';
 import { FilesModal } from '../files/FilesModal';
 import { ClientsTab } from './ClientsTab';
 import { ConnectTab } from './ConnectTab';
 import { LaneModal } from './LaneModal';
-import { buildLaneIndex, GHOST_LANES, hopsForEvent, laneInfo, POS, SERVER_FRAME, VIEW } from './remoteDiagram';
+import { buildLaneIndex, GHOST_LANES, hopsForEvent, laneInfo, NOTE_AT, POS, SERVER_FRAME, VIEW } from './remoteDiagram';
 import { buildSampleFlow, type SampleVariant } from './sampleFlows';
 import { SessionsTab } from './SessionsTab';
+import { StepCard } from './StepCard';
+import { stepNote } from './stepNotes';
 import { UsersTab } from './UsersTab';
 import './RemotePane.scss';
 
@@ -147,52 +149,110 @@ function infoFor(id: string, config: PublicConfig, brand: Brand): InfoContent {
   }
 }
 
-/** Plays a sample flow event by event; each event enters the log when its first hop starts. */
+// Demo pacing: each step stays on screen long enough to read its card.
+const BEAT_GAP_MS = 2200; // after a step, before the next one
+const REQUEST_HOLD_MS = 1100; // the request waits at its destination before the reply leaves
+const ONE_WAY_HOLD_MS = 1500; // a hop with no reply (one the server can't see)
+
+interface ReplayState {
+  variant: SampleVariant;
+  /** Step on screen, numbered by first appearance. */
+  step: number;
+  steps: number;
+}
+
+/** The step whose card is open on its arrow. */
+interface ReplayNote {
+  row: EventRow;
+  step: number;
+  replied: boolean;
+}
+
+/** Plays the demo script beat by beat; each step's essentials show openly on its arrow. Each event
+ *  enters the log when its first hop starts. The last card stays up after the end. */
 function useReplay(player: PacketPlayer, config: PublicConfig) {
-  const [state, setState] = useState<{ variant: SampleVariant; index: number; total: number } | null>(null);
+  const [state, setState] = useState<ReplayState | null>(null);
+  const [note, setNote] = useState<ReplayNote | null>(null);
   const run = useRef(0);
   const timer = useRef(0);
+  const playing = useRef(false);
 
   const stop = useCallback(() => {
     run.current += 1;
+    playing.current = false;
     window.clearTimeout(timer.current);
     player.clear();
     setState(null);
+    setNote(null);
   }, [player]);
+
+  /** Live traffic takes over the diagram: drop a finished demo's last card. */
+  const settle = useCallback(() => {
+    if (!playing.current) setNote(null);
+  }, []);
 
   const start = useCallback(
     (variant: SampleVariant) => {
       stop();
       player.setPaused(false);
       const id = run.current;
-      const events = buildSampleFlow(variant, config);
-      setState({ variant, index: 0, total: events.length });
+      const { events, beats } = buildSampleFlow(variant, config);
+      // Every beat is a step of its own (1…N), so the count only moves forward.
+      const steps = beats.length;
+      const rows = new Map<number, EventRow>();
+      const rowFor = (i: number): EventRow => {
+        let row = rows.get(i);
+        if (!row) {
+          const ts = new Date(serverNow()).toISOString();
+          const full = { ...events[i]!, id: `smp${id}-${i}`, seq: 0, ts };
+          row = { ...full, t: Date.parse(ts), sample: true, full };
+          rows.set(i, row);
+        }
+        return row;
+      };
+      const logged = new Set<number>();
 
-      const playAt = (i: number) => {
+      const playBeat = (b: number) => {
         if (run.current !== id) return;
-        if (i >= events.length) {
+        const beat = beats[b];
+        if (!beat) {
+          playing.current = false;
           setState(null);
           return;
         }
-        const ts = new Date(serverNow()).toISOString();
-        const full = { ...events[i]!, id: `smp${id}-${i}`, seq: 0, ts };
-        const row: EventRow = { ...full, t: Date.parse(ts), sample: true, full };
-        const next = () => {
-          timer.current = window.setTimeout(() => playAt(i + 1), 280);
+        const row = rowFor(beat.event);
+        const step = b + 1;
+        const show = (replied: boolean) => () => {
+          if (!logged.has(beat.event)) {
+            logged.add(beat.event);
+            addSampleRow(row.full!);
+          }
+          setState({ variant, step, steps });
+          setNote({ row, step, replied });
         };
-        const hops = hopsForEvent(row);
-        setState({ variant, index: i + 1, total: events.length });
+        const caption = `Step ${step} of ${steps}`;
+        const [request, reply] = hopsForEvent(row, { wrapPrompt: false });
+        const hops: Hop[] = [];
+        if (beat.part !== 'reply' && request) {
+          const oneWay = beat.part === 'request' || !reply;
+          hops.push({ ...request, caption, holdMs: oneWay ? ONE_WAY_HOLD_MS : REQUEST_HOLD_MS, onStart: show(false) });
+        }
+        if (beat.part !== 'request' && reply) hops.push({ ...reply, caption, holdMs: 300, onStart: show(true) });
+        const next = () => {
+          timer.current = window.setTimeout(() => playBeat(b + 1), BEAT_GAP_MS);
+        };
         if (hops.length === 0) {
-          addSampleRow(full);
+          show(beat.part === 'reply')();
           next();
           return;
         }
-        hops[0] = { ...hops[0]!, onStart: () => addSampleRow(full) };
         const last = hops.length - 1;
         hops[last] = { ...hops[last]!, onEnd: next };
         player.enqueue(hops);
       };
-      playAt(0);
+      playing.current = true;
+      setState({ variant, step: 1, steps });
+      playBeat(0);
     },
     [player, config, stop],
   );
@@ -205,7 +265,7 @@ function useReplay(player: PacketPlayer, config: PublicConfig) {
     [],
   );
 
-  return { replay: state, start, stop };
+  return { replay: state, note, start, stop, settle };
 }
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -230,7 +290,8 @@ export function RemotePane() {
   const signedIn = me?.authenticated === true;
   const admin = isAdmin(me);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const { replay, start, stop } = useReplay(player, config);
+  const { replay, note, start, stop, settle } = useReplay(player, config);
+  const [compact, setCompact] = useState(false);
   const refreshKey = useDebounced(latestSeq, 1500);
   const now = useNow(3000) + offsetMs;
 
@@ -241,9 +302,10 @@ export function RemotePane() {
   useEffect(
     () =>
       onFreshEvent((row) => {
+        settle();
         if (!player.store.get().paused) player.enqueue(hopsForEvent(row));
       }),
-    [player],
+    [player, settle],
   );
 
   const lanes = useMemo(() => buildLaneIndex(rows), [rows]);
@@ -332,13 +394,7 @@ export function RemotePane() {
   ];
 
   const edges: DiagramEdge[] = [
-    {
-      a: 'client',
-      b: 'anthropic',
-      ab: lane('client>anthropic'),
-      label: 'your chat · not visible to the MCP server',
-      labelSide: -1,
-    },
+    { a: 'client', b: 'anthropic', ab: lane('client>anthropic') },
     {
       a: 'anthropic',
       b: 'mcp',
@@ -361,8 +417,6 @@ export function RemotePane() {
       b: 'oauth',
       ab: lane('anthropic>oauth'),
       ba: lane('oauth>anthropic'), // the server fetches the app's client metadata (CIMD)
-      label: `${words.app} gets its token here`,
-      labelSide: -1,
       dim: !signInActive,
     },
     { a: 'oauth', b: 'google', ab: lane('oauth>google'), dim: !googleActive, bubbleAt: 0.2 },
@@ -370,18 +424,35 @@ export function RemotePane() {
   ];
 
 
-  const progress = replay
-    ? `Sample ${replay.variant === 'google' ? 'Google' : 'password'} sign-in · ${replay.index}/${replay.total} · `
-    : '';
-  const caption = currentCaption
-    ? `${paused ? 'Paused · ' : ''}${progress}${currentCaption}`
-    : paused
-      ? 'Animations paused — new traffic still shows up in the log.'
-      : replay
-        ? `${progress}…`
-        : signedIn
-          ? `Live — waiting for traffic. Ask ${words.app} to list your files; click any arrow to see its payload.`
-          : 'Sign in to watch live traffic, or replay a sample flow. Click any arrow to see its payload.';
+  const caption = replay
+    ? `${paused ? 'Paused · ' : ''}Sample ${replay.variant === 'google' ? 'Google' : 'password'} sign-in · step ${
+        note?.step ?? 1
+      } of ${replay.steps}`
+    : currentCaption
+      ? `${paused ? 'Paused · ' : ''}${currentCaption}`
+      : paused
+        ? 'Animations paused — new traffic still shows up in the log.'
+        : note
+          ? 'Sample finished.'
+          : signedIn
+            ? `Live — waiting for traffic. Ask ${words.app} to list your files; click any arrow to see its payload.`
+            : 'Sign in to watch live traffic, or replay a sample flow. Click any arrow to see its payload.';
+
+  // The open card of the step on screen (essentials only; the arrow's pop-up still has everything).
+  const card = note?.row.full ? (
+    <StepCard step={note.step} note={stepNote(note.row.full)} replied={note.replied} />
+  ) : null;
+  const noteLane = note ? laneKey(note.row.from, note.row.to) : '';
+  const notePlace = NOTE_AT[noteLane];
+  const diagramNote: DiagramNote | null =
+    note && card && notePlace
+      ? {
+          lane: noteLane,
+          ...notePlace,
+          tone: !note.row.observed ? 'ghost' : note.replied && (note.row.status ?? 0) >= 400 ? 'error' : note.row.kind,
+          content: card,
+        }
+      : null;
 
   return (
     <div className="remote">
@@ -394,7 +465,10 @@ export function RemotePane() {
           frames={[{ ...SERVER_FRAME, label: host, sub: 'your MCP server' }]}
           player={player}
           title={`Remote MCP: ${words.app}, ${words.cloud} and your MCP server (with its OAuth part)`}
+          note={diagramNote}
+          onCompactChange={setCompact}
         />
+        {compact && card && <div className={`remote__note-below tone-${diagramNote?.tone ?? 'neutral'}`}>{card}</div>}
         <p className="remote__caption" aria-live="polite">
           {caption}
         </p>

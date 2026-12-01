@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -84,6 +85,18 @@ export interface DiagramLink {
   onActivate?: () => void;
 }
 
+/** An open card that explains one arrow (e.g. the step a demo replay is on); no click needed. */
+export interface DiagramNote {
+  /** The arrow it explains ("caller>destination"); it stays highlighted while the note shows. */
+  lane: string;
+  /** Card center and width, in SVG user units — somewhere clear of the cards and the arrow itself. */
+  x: number;
+  y: number;
+  width: number;
+  tone: string;
+  content: ReactNode;
+}
+
 /** A labelled box drawn behind some cards — e.g. "these cards are parts of one server". */
 export interface DiagramFrame {
   x: number;
@@ -103,7 +116,14 @@ interface TriangleProps {
   frames?: DiagramFrame[];
   player: PacketPlayer;
   title: string;
+  /** Drawn only in the wide layout; in the narrow one the owner shows it under the diagram. */
+  note?: DiagramNote | null;
+  /** Told when the diagram switches between the wide and the narrow (phone) layout. */
+  onCompactChange?: (compact: boolean) => void;
 }
+
+/** Height of the box the note card is centered in (the card itself sizes to its content). */
+const NOTE_BOX = 160;
 
 interface Tip {
   key: string;
@@ -127,7 +147,18 @@ function activateOnKey(action?: () => void) {
   };
 }
 
-export function Triangle({ width, height, nodes, edges, links = [], frames = [], player, title }: TriangleProps) {
+export function Triangle({
+  width,
+  height,
+  nodes,
+  edges,
+  links = [],
+  frames = [],
+  player,
+  title,
+  note,
+  onCompactChange,
+}: TriangleProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const { current, touching } = useStore(player.store);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -145,6 +176,7 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
 
   const visible = boxWidth > 0;
   const compact = visible && boxWidth < 460;
+  useEffect(() => onCompactChange?.(compact), [compact, onCompactChange]);
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const activeKey = current ? hopLane(current) : null;
   // A reply runs back along the caller's arrow: point an arrowhead at the caller too.
@@ -163,8 +195,9 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
   const renderLane = (key: string, from: NodeBox, to: NodeBox, spec: DiagramLane, edge: DiagramEdge) => {
     const seg = segment(from, to, laneOffset(edge));
     const active = activeKey === key && current;
+    const noted = !active && note?.lane === key ? note : null;
     const hovered = tip?.key === key;
-    const tone = active ? current.tone : hovered ? 'hover' : spec.ghost ? 'ghost' : 'idle';
+    const tone = active ? current.tone : noted ? noted.tone : hovered ? 'hover' : spec.ghost ? 'ghost' : 'idle';
     const mid = pointAt(seg, 0.5);
     const classes = [
       'tri__lane',
@@ -172,6 +205,7 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
       edge.dim && 'is-dim',
       active && `is-active tone-${current.tone}`,
       active && current.ghost && 'is-ghost-hop',
+      noted && `is-noted tone-${noted.tone}`,
     ]
       .filter(Boolean)
       .join(' ');
@@ -217,6 +251,27 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
         <text dy="0.35em" textAnchor="middle">
           {count > 99 ? '99+' : count}
         </text>
+      </g>
+    );
+  };
+
+  const renderNote = (n: DiagramNote) => {
+    const [fromId = '', toId = ''] = n.lane.split('>');
+    const from = byId.get(fromId);
+    const to = byId.get(toId);
+    const edge = edges.find((e) => (e.a === fromId && e.b === toId) || (e.a === toId && e.b === fromId));
+    const anchor = from && to && edge ? pointAt(segment(from, to, laneOffset(edge)), 0.5) : null;
+    return (
+      <g className={`tri__note tone-${n.tone}`}>
+        {anchor && (
+          <>
+            <line x1={anchor.x} y1={anchor.y} x2={n.x} y2={n.y} className="tri__note-leader" />
+            <circle cx={anchor.x} cy={anchor.y} r={3.2} className="tri__note-dot" />
+          </>
+        )}
+        <foreignObject x={n.x - n.width / 2} y={n.y - NOTE_BOX / 2} width={n.width} height={NOTE_BOX} className="tri__note-box">
+          <div className="tri__note-wrap">{n.content}</div>
+        </foreignObject>
       </g>
     );
   };
@@ -397,6 +452,9 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
             })}
           />
         ))}
+
+        {/* The open note (wide layout only), above the cards it was placed clear of */}
+        {note && visible && !compact && renderNote(note)}
 
         {/* Chips on top */}
         {edges.map((edge, i) => {

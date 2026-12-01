@@ -258,6 +258,13 @@ def test_lazy_auth_full_flow(base):
     call = browser.get(f"/api/events/{next(e['id'] for e in events if e['step'] == 'mcp.tools/call' and e['auth'] == 'valid')}").json()
     assert {"access token · signature", "access token · aud", "access token · exp", "access token · revocation"} <= \
         {c["name"] for c in call["checks"] if c["ok"]}, call["checks"]
+    # the legacy session that identifies these calls: stored at initialize, checked on every later call
+    legacy = browser.get(f"/api/events/{next(e['id'] for e in events if e['step'] == 'mcp.tools/call' and e['auth'] == 'valid' and e['era'] == 'legacy')}").json()
+    assert any(c["name"] == "Mcp-Session-Id" and c["ok"] for c in legacy["checks"]), legacy["checks"]
+    admin = admin_browser(base)   # the handshake was anonymous: only an admin sees it
+    init = next(e for e in admin.get("/api/events").json()["events"] if e["step"] == "mcp.initialize" and sid[8:16] in e["summary"])
+    init = admin.get(f"/api/events/{init['id']}").json()
+    assert any(s["name"] == "MCP session" and sid[8:16] in s["detail"] for s in init["stored"]), init["stored"]
     sessions = browser.get("/api/sessions").json()
     assert sessions["browser_sessions"] and sessions["mcp_sessions"]
     me = browser.get("/api/me").json()

@@ -25,6 +25,18 @@ export const POS: Record<RemoteNodeId, NodeBox> = {
 
 const ON_DIAGRAM = new Set<NodeId>(['client', 'anthropic', 'oauth', 'mcp', 'google']);
 
+/** Where the open card for a step on each arrow sits (center + width, VIEW units): in free space
+ *  beside the arrow, clear of the cards; a dotted leader ties it to the arrow's middle. */
+export const NOTE_AT: Record<string, { x: number; y: number; width: number }> = {
+  'client>oauth': { x: 104, y: 330, width: 196 }, // up-left of the sign-in arrow, beside Google
+  'client>anthropic': { x: 104, y: 142, width: 196 }, // top-left, outside the chat arrow
+  'client>google': { x: 104, y: 142, width: 196 },
+  'anthropic>oauth': { x: 497, y: 142, width: 198 }, // top-right, outside the MCP arrow
+  'oauth>anthropic': { x: 497, y: 142, width: 198 },
+  'anthropic>mcp': { x: 497, y: 142, width: 198 },
+  'oauth>google': { x: 497, y: 142, width: 198 },
+};
+
 /** Arrows the MCP server can never observe (drawn dashed). */
 export const GHOST_LANES = new Set(['client>anthropic', 'client>google']);
 
@@ -78,7 +90,8 @@ export function isPromptWrapped(row: EventRow): boolean {
 }
 
 function hasResponse(row: EventRow): boolean {
-  if (!row.observed) return false;
+  // A reconstructed exchange only has a reply when one was rebuilt too (the demo's chat).
+  if (!row.observed) return Boolean(row.full?.response);
   if (row.full) return row.full.response !== null;
   return row.status !== null;
 }
@@ -120,6 +133,7 @@ const STEP_LABEL: Record<string, string> = {
   'google.redirect': 'Google sign-in',
   'google.callback': 'Google callback',
   'google.token': 'code → tokens',
+  'oauth.consent_page': 'Allow page',
   'oauth.consent': 'consent',
   'oauth.token': 'token',
   'oauth.refresh': 'refresh token',
@@ -147,13 +161,13 @@ function packetLabel(row: EventRow): string {
 // live log; they just aren't animated.
 const NO_ARROW = new Set(['client>mcp']);
 
-export function hopsForEvent(row: EventRow): Hop[] {
+export function hopsForEvent(row: EventRow, { wrapPrompt = true }: { wrapPrompt?: boolean } = {}): Hop[] {
   const brand = brandOf(row) ?? 'anthropic';
   const words = BRANDS[brand];
   const name = (id: NodeId) => nodeName(id, brand);
   const key = laneKey(row.from, row.to);
   if (lanesForEvent(row).length === 0 || NO_ARROW.has(key)) return [];
-  const wrapped = isPromptWrapped(row);
+  const wrapped = wrapPrompt && isPromptWrapped(row);
   const hops: Hop[] = [];
   if (wrapped) {
     hops.push({
@@ -181,9 +195,13 @@ export function hopsForEvent(row: EventRow): Hop[] {
       to: row.from,
       lane: key,
       tag: row.id,
-      tone: error ? 'error' : (row.kind as Tone),
+      tone: !row.observed ? 'ghost' : error ? 'error' : (row.kind as Tone),
+      ghost: !row.observed,
       label: row.status !== null ? String(row.status) : 'reply',
-      caption: `↩ ${name(row.to)} → ${name(row.from)} · ${row.status ?? ''} ${row.summary}`.replace(/\s+/g, ' '),
+      // Summaries usually start with the status already ("302 · approved by …"): don't say it twice.
+      caption: `↩ ${name(row.to)} → ${name(row.from)} · ${
+        row.status !== null && !row.summary.startsWith(String(row.status)) ? `${row.status} · ` : ''
+      }${row.summary}`.replace(/\s+/g, ' '),
     });
   }
   if (wrapped) {

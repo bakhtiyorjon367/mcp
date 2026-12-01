@@ -194,11 +194,11 @@ export function ReplayMenu({
         <div className="replay-menu__list" role="menu">
           <button type="button" role="menuitem" onClick={() => pick('password')}>
             <strong>Password sign-in</strong>
-            <span>Lazy auth → 401 → discovery → CIMD → login → token → retry</span>
+            <span>Browser sign-in → Allow → code → token → first MCP call</span>
           </button>
           <button type="button" role="menuitem" onClick={() => pick('google')}>
             <strong>Google sign-in</strong>
-            <span>Same flow, but you sign in with Google (OIDC){googleEnabled ? '' : ' — sample only'}</span>
+            <span>Same, but you sign in with Google (OIDC){googleEnabled ? '' : ' — sample only'}</span>
           </button>
         </div>
       )}

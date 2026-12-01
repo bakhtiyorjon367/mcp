@@ -1,0 +1,89 @@
+// Sizes are SVG user units when the card sits inside the diagram (they scale with it);
+// .remote__note-below redraws them in real pixels for the narrow layout.
+.step-card {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px 7px;
+  border: 1.2px solid var(--tone);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 3px 10px rgb(0 0 0 / 0.22);
+  color: var(--text);
+  font: 10px / 1.4 var(--font-sans);
+}
+
+.step-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-bottom: 3px;
+}
+
+.step-card__n {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--tone);
+  color: var(--bg);
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.step-card__title {
+  flex: 1;
+  min-width: 0;
+  padding-top: 0.5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.step-card__status {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--tone-soft);
+  color: var(--tone-text);
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.step-card__pairs {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step-card__pair {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.step-card__dir {
+  flex: none;
+  width: 11px;
+  color: var(--tone-text);
+  font-weight: 750;
+}
+
+.step-card__key {
+  flex: none;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.step-card__value {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+}

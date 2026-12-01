@@ -383,7 +383,12 @@ async def mcp_post(request: Request):
     session_id = request.headers.get("mcp-session-id")
     session = None
     if session_id and not modern_version:
-        session = rt().mem.mcp_sessions.get(session_id) or restore_session(session_id, request, ann)
+        session = rt().mem.mcp_sessions.get(session_id)
+        if session:
+            check(ann, "Mcp-Session-Id", True, f"{short_session_id(session_id)} — issued by this server at initialize "
+                  f"(protocol {session.protocol_version})")
+        else:
+            session = restore_session(session_id, request, ann)
     client_info = meta.get(META_CLIENT_INFO) or (params.get("clientInfo") if method == "initialize" else None) \
         or (session.client_info if session else None)
     ann["client_info"] = client_info
@@ -454,6 +459,8 @@ def legacy_initialize(request: Request, message: dict, params: dict, caller: Cal
                                user_id=str(caller.user["_id"]) if caller.user else None,
                                username=caller.user["username"] if caller.user else None)
     rt().mem.mcp_sessions[session.id] = session
+    stored(ann, "MCP session", f"{short_session_id(session.id)} in server memory · protocol {negotiated} · "
+           "signed, so a restarted server can rebuild it")
     name = (params.get("clientInfo") or {}).get("name", "client")
     ann.update(era="legacy", protocol_version=negotiated,
                summary=f"200 · {name} · protocol {negotiated} · session {short_session_id(session.id)}", notes=[
@@ -489,6 +496,7 @@ async def legacy_request(request: Request, message: dict, method, params: dict, 
         return rpc_error(rid, -32600, "Bad Request: missing Mcp-Session-Id (call initialize first)", status=400)
 
     if session.user_id and caller.user and session.user_id != str(caller.user["_id"]):
+        check(ann, "session owner", False, f"session of {session.username}, token of {caller.user['username']} → 404")
         ann["notes"] = ["Session belongs to a different user than this token → treated as unknown."]
         return rpc_error(rid, -32001, "Session not found", status=404)
     if caller.user and not session.user_id:

@@ -39,7 +39,7 @@ export function App() {
             render: ({ collapsed }) => <LocalPane collapsed={collapsed} />,
           }}
           right={{
-            title: 'Remote MCP (HTTPS)',
+            title: 'HTTPS',
             subtitle: 'Live · every request to chuncheon.uz is captured',
             render: () => <RemotePane />,
           }}

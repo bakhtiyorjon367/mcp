@@ -54,6 +54,7 @@ const HINTS: Record<string, string> = {
   cookie: 'cookies the browser sent',
   'set-cookie': 'cookie the browser must keep',
   'www-authenticate': 'how to get a token',
+  'mcp-session-id': 'which MCP session this call belongs to',
   location: 'the browser goes here next',
   resource_metadata: 'discovery document to read next',
   lab_session: 'browser session on this server (SSO)',
@@ -117,7 +118,7 @@ function b64url(segment: string): string {
 }
 
 /** Header and claims of a JWT (the server masks only the signature, so these stay readable). */
-function decodeJwt(value: string): { header: Record<string, unknown>; claims: Record<string, unknown> } | null {
+export function decodeJwt(value: string): { header: Record<string, unknown>; claims: Record<string, unknown> } | null {
   const m = /^(?:Bearer\s+)?([A-Za-z0-9_-]{8,})\.([A-Za-z0-9_-]{8,})\./.exec(value);
   if (!m) return null;
   try {
@@ -234,7 +235,21 @@ function sentFields(full: EventFull): AuthField[] {
   if (headers.authorization) out.push(headerField('authorization', headers.authorization));
   else if (full.kind === 'mcp') out.push({ name: 'Authorization', value: 'none', hint: 'no token sent' });
   if (headers.cookie) out.push(headerField('cookie', headers.cookie));
+  if (full.kind === 'mcp') {
+    if (headers['mcp-session-id']) out.push(headerField('mcp-session-id', headers['mcp-session-id']));
+    const info = clientInfoOf(req.body);
+    if (info) out.push({ name: 'clientInfo', value: info, hint: 'the app names itself (not verified)' });
+  }
   return out;
+}
+
+/** MCP clientInfo: in initialize (legacy), or in every request's _meta (2026-07-28). */
+function clientInfoOf(body: unknown): string | null {
+  if (!isObject(body) || !isObject(body.params)) return null;
+  const meta = isObject(body.params._meta) ? body.params._meta : {};
+  const info = body.params.clientInfo ?? meta['io.modelcontextprotocol/clientInfo'];
+  if (!isObject(info) || typeof info.name !== 'string') return null;
+  return typeof info.version === 'string' ? `${info.name} ${info.version}` : info.name;
 }
 
 function returnedFields(full: EventFull, res: HttpPart): AuthField[] {
@@ -244,6 +259,9 @@ function returnedFields(full: EventFull, res: HttpPart): AuthField[] {
     // A cookie another site sets on this server's own fetch (CIMD, Google) has nothing to do with sign-in.
     if (name === 'set-cookie' && full.from === 'oauth') continue;
     if (headers[name]) out.push(headerField(name, headers[name]!));
+  }
+  if (full.kind === 'mcp' && headers['mcp-session-id']) {
+    out.push({ ...headerField('mcp-session-id', headers['mcp-session-id']), hint: 'new session: the client sends it on every later call' });
   }
   const body = res.body;
   if (isObject(body)) {

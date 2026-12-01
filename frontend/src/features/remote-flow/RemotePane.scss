@@ -20,6 +20,33 @@
   width: 100%;
 }
 
+// Narrow layout: the demo step's card sits under the diagram, in real pixels.
+.remote__note-below {
+  justify-self: center;
+  width: min(100%, 420px);
+
+  .step-card {
+    padding: 8px 10px 9px;
+    font-size: 12.5px;
+  }
+
+  .step-card__title,
+  .step-card__status {
+    font-size: 12.5px;
+  }
+
+  .step-card__key,
+  .step-card__value {
+    font-size: 12px;
+  }
+
+  .step-card__n {
+    width: 19px;
+    height: 19px;
+    font-size: 11px;
+  }
+}
+
 .remote__toolbar {
   display: flex;
   flex-wrap: wrap;
