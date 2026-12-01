@@ -29,6 +29,9 @@ export interface Hop {
   caption?: string;
   /** Owner-defined id (step id, event id…). */
   tag?: string;
+  /** The arrow this hop rides ("caller>destination"). Defaults to "from>to"; when it is the reverse,
+   *  the hop is the reply and the packet runs back along the caller's arrow. */
+  lane?: string;
   onStart?: () => void;
   onEnd?: () => void;
 }
@@ -52,6 +55,9 @@ interface PlayerOptions {
 
 export const laneKey = (from: string, to: string) => `${from}>${to}`;
 
+/** The arrow a hop rides on. */
+export const hopLane = (hop: Hop) => hop.lane ?? laneKey(hop.from, hop.to);
+
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 function prefersReducedMotion(): boolean {
@@ -73,6 +79,7 @@ export class PacketPlayer {
   private holdMs = 0;
   private path: SVGPathElement | null = null;
   private length = 0;
+  private backward = false;
   private reduced = false;
   private readonly hopMs: number;
   private readonly baseHoldMs: number;
@@ -181,7 +188,9 @@ export class PacketPlayer {
     const backlog = this.queue.length;
     const speed = this.speedUp ? Math.min(4, 1 + Math.max(0, backlog - 2) * 0.35) : 1;
     this.reduced = prefersReducedMotion();
-    this.path = this.paths.get(laneKey(hop.from, hop.to)) ?? null;
+    const key = hopLane(hop);
+    this.path = this.paths.get(key) ?? null;
+    this.backward = key !== laneKey(hop.from, hop.to);
     this.length = 0;
     if (this.path) {
       try {
@@ -212,7 +221,7 @@ export class PacketPlayer {
 
   private place(progress: number) {
     if (!this.packet || !this.path || this.length === 0 || this.reduced) return;
-    const point = this.path.getPointAtLength(progress * this.length);
+    const point = this.path.getPointAtLength((this.backward ? 1 - progress : progress) * this.length);
     this.packet.setAttribute('transform', `translate(${point.x.toFixed(1)} ${point.y.toFixed(1)})`);
     this.packet.setAttribute('data-show', '');
   }

@@ -25,34 +25,33 @@ export const POS: Record<RemoteNodeId, NodeBox> = {
 
 const ON_DIAGRAM = new Set<NodeId>(['client', 'anthropic', 'oauth', 'mcp', 'google']);
 
-/** Lanes the MCP server can never observe (drawn dashed). */
-export const GHOST_LANES = new Set(['client>anthropic', 'anthropic>client', 'client>google', 'google>client']);
+/** Arrows the MCP server can never observe (drawn dashed). */
+export const GHOST_LANES = new Set(['client>anthropic', 'client>google']);
 
+// One arrow per caller → destination; the reply travels back along it.
 // {cloud}, {app} and {host} are filled in for whichever cloud is on the top node (see laneInfo).
 const LANE_TEXT: Record<string, { label: string; detail: string }> = {
   'client>anthropic': {
     label: '{app} app → {cloud}',
-    detail: 'Your prompts and the conversation — not visible to the MCP server',
+    detail: 'Your prompt goes up, the answer streams back — not visible to the MCP server',
   },
-  'anthropic>client': {
-    label: '{cloud} → {app} app',
-    detail: "{app}'s streamed answers — not visible to the MCP server",
-  },
-  'anthropic>mcp': { label: '{cloud} → HTTPS MCP', detail: 'MCP requests (POST /mcp) and resource discovery' },
-  'mcp>anthropic': { label: 'HTTPS MCP → {cloud}', detail: 'MCP results and 401 sign-in challenges' },
+  'anthropic>mcp': { label: '{cloud} → HTTPS MCP', detail: 'MCP requests (POST /mcp) and their results or 401 challenges' },
   'client>mcp': { label: 'Direct client → HTTPS MCP', detail: 'Claude Code / MCP Inspector on your own machine' },
-  'mcp>client': { label: 'HTTPS MCP → direct client', detail: 'Responses to Claude Code / MCP Inspector' },
-  'client>oauth': { label: 'Browser → OAuth (in your MCP server)', detail: 'The sign-in popup: authorize, login, Google callback, consent' },
-  'oauth>client': { label: 'OAuth → Browser', detail: 'Sign-in pages and the redirect that carries the one-time code to {host}' },
-  'anthropic>oauth': { label: '{cloud} → OAuth (in your MCP server)', detail: '{app} gets its token here: discovery, registration, /token, refresh' },
+  'client>oauth': {
+    label: 'Browser → OAuth (in your MCP server)',
+    detail: 'The sign-in popup: authorize, login, Google callback, consent — and the pages and redirects that come back',
+  },
+  'oauth>client': { label: 'OAuth → client metadata host', detail: "Our fetch of a client's metadata document (CIMD)" },
+  'anthropic>oauth': {
+    label: '{cloud} → OAuth (in your MCP server)',
+    detail: '{app} gets its token here: discovery, registration, /token, refresh',
+  },
   'oauth>anthropic': {
     label: 'OAuth → {cloud}',
-    detail: "Metadata and the access token for {app} — plus our fetch of {app}'s client metadata (CIMD)",
+    detail: "Your MCP server fetches {app}'s client metadata document (CIMD) to check who is asking",
   },
   'oauth>google': { label: 'OAuth → Google', detail: "Server-to-server: swap Google's code for an ID token" },
-  'google>oauth': { label: 'Google → OAuth', detail: "Google's answer: an ID token saying who you are" },
   'client>google': { label: 'Browser → Google', detail: "Google's own sign-in page — not visible to the MCP server" },
-  'google>client': { label: 'Google → Browser', detail: 'Google sends you back — not visible to the MCP server' },
 };
 
 /** A lane's name and description, worded for the cloud on the top node. */
@@ -66,10 +65,12 @@ export function laneInfo(key: string, brand: Brand): { label: string; detail: st
 
 export interface LaneEntry {
   row: EventRow;
-  role: 'request' | 'response' | 'ghost-before' | 'ghost-after';
+  /** `exchange`: the event itself (its request and reply). `prompt`: the reconstructed chat exchange
+   *  (your prompt up to the cloud, the answer back) around a tool call relayed by the cloud. */
+  role: 'exchange' | 'prompt';
 }
 
-/** Observed tools/call relayed by a cloud (Anthropic, OpenAI): wrapped in ghost hops (prompt before, answer after). */
+/** Observed tools/call relayed by a cloud (Anthropic, OpenAI): wrapped in a ghost chat exchange (prompt up, answer back). */
 export function isPromptWrapped(row: EventRow): boolean {
   return (
     row.observed && row.step === 'mcp.tools/call' && (row.origin.kind === 'anthropic' || row.origin.kind === 'openai')
@@ -82,19 +83,16 @@ function hasResponse(row: EventRow): boolean {
   return row.status !== null;
 }
 
-/** Every lane an event touches, in travel order. */
+/** Every arrow an event is listed on: its caller → destination arrow, plus the chat arrow for a relayed tool call. */
 export function lanesForEvent(row: EventRow): { key: string; role: LaneEntry['role'] }[] {
   if (row.kind === 'dashboard' || !ON_DIAGRAM.has(row.from) || !ON_DIAGRAM.has(row.to)) return [];
-  const wrapped = isPromptWrapped(row);
   const lanes: { key: string; role: LaneEntry['role'] }[] = [];
-  if (wrapped) lanes.push({ key: 'client>anthropic', role: 'ghost-before' });
-  lanes.push({ key: laneKey(row.from, row.to), role: 'request' });
-  if (hasResponse(row)) lanes.push({ key: laneKey(row.to, row.from), role: 'response' });
-  if (wrapped) lanes.push({ key: 'anthropic>client', role: 'ghost-after' });
+  if (isPromptWrapped(row)) lanes.push({ key: 'client>anthropic', role: 'prompt' });
+  lanes.push({ key: laneKey(row.from, row.to), role: 'exchange' });
   return lanes;
 }
 
-/** Last 50 entries per lane, newest first (rows are newest first). */
+/** Last 50 exchanges per arrow, newest first (rows are newest first). */
 export function buildLaneIndex(rows: EventRow[]): Map<string, LaneEntry[]> {
   const index = new Map<string, LaneEntry[]>();
   for (const row of rows) {
@@ -142,58 +140,67 @@ function packetLabel(row: EventRow): string {
 }
 
 
-/** Hops to animate for one event: request, response (reverse lane), plus ghost hops. */
+/** Hops to animate for one event: the request along its arrow, the reply back along the same arrow,
+ *  and for a relayed tool call the chat around it (prompt up before, answer back after). */
 // Claude Desktop / web / mobile never reach the MCP endpoint directly, so the diagram has no
-// client ⇄ mcp arrow. Requests from direct clients (Claude Code, Inspector, curl) still show in the
+// client → mcp arrow. Requests from direct clients (Claude Code, Inspector, curl) still show in the
 // live log; they just aren't animated.
-const NO_ARROW = new Set(['client>mcp', 'mcp>client']);
+const NO_ARROW = new Set(['client>mcp']);
 
 export function hopsForEvent(row: EventRow): Hop[] {
   const brand = brandOf(row) ?? 'anthropic';
   const words = BRANDS[brand];
   const name = (id: NodeId) => nodeName(id, brand);
-  return lanesForEvent(row)
-    .filter(({ key }) => !NO_ARROW.has(key))
-    .map(({ key, role }): Hop => {
-    const [from, to] = key.split('>') as [string, string];
-    const base = { from, to, tag: row.id };
-    switch (role) {
-      case 'ghost-before':
-        return {
-          ...base,
-          tone: 'ghost',
-          ghost: true,
-          caption: `Your prompt + conversation + tool list go to ${words.cloud} (not visible to the MCP server)`,
-        };
-      case 'ghost-after':
-        return {
-          ...base,
-          tone: 'ghost',
-          ghost: true,
-          caption:
-            row.status === 401
-              ? brand === 'anthropic'
-                ? 'Claude shows a "Connect" button in your app (not visible to the MCP server)'
-                : `${words.app} has to sign in before it can retry (not visible to the MCP server)`
-              : `${words.app}'s answer streams back to your app (not visible to the MCP server)`,
-        };
-      case 'request':
-        return {
-          ...base,
-          tone: row.observed ? (row.kind as Tone) : 'ghost',
-          ghost: !row.observed,
-          label: packetLabel(row),
-          caption: `${name(row.from)} → ${name(row.to)} · ${row.title}${row.observed ? '' : ' (reconstructed)'}`,
-        };
-      case 'response': {
-        const error = (row.status ?? 0) >= 400;
-        return {
-          ...base,
-          tone: error ? 'error' : (row.kind as Tone),
-          label: row.status !== null ? String(row.status) : 'reply',
-          caption: `${name(row.to)} → ${name(row.from)} · ${row.status ?? ''} ${row.summary}`.replace(/\s+/g, ' '),
-        };
-      }
-    }
+  const key = laneKey(row.from, row.to);
+  if (lanesForEvent(row).length === 0 || NO_ARROW.has(key)) return [];
+  const wrapped = isPromptWrapped(row);
+  const hops: Hop[] = [];
+  if (wrapped) {
+    hops.push({
+      from: 'client',
+      to: 'anthropic',
+      tag: row.id,
+      tone: 'ghost',
+      ghost: true,
+      caption: `Your prompt + conversation + tool list go to ${words.cloud} (not visible to the MCP server)`,
     });
+  }
+  hops.push({
+    from: row.from,
+    to: row.to,
+    tag: row.id,
+    tone: row.observed ? (row.kind as Tone) : 'ghost',
+    ghost: !row.observed,
+    label: packetLabel(row),
+    caption: `${name(row.from)} → ${name(row.to)} · ${row.title}${row.observed ? '' : ' (reconstructed)'}`,
+  });
+  if (hasResponse(row)) {
+    const error = (row.status ?? 0) >= 400;
+    hops.push({
+      from: row.to,
+      to: row.from,
+      lane: key,
+      tag: row.id,
+      tone: error ? 'error' : (row.kind as Tone),
+      label: row.status !== null ? String(row.status) : 'reply',
+      caption: `↩ ${name(row.to)} → ${name(row.from)} · ${row.status ?? ''} ${row.summary}`.replace(/\s+/g, ' '),
+    });
+  }
+  if (wrapped) {
+    hops.push({
+      from: 'anthropic',
+      to: 'client',
+      lane: 'client>anthropic',
+      tag: row.id,
+      tone: 'ghost',
+      ghost: true,
+      caption:
+        row.status === 401
+          ? brand === 'anthropic'
+            ? 'Claude shows a "Connect" button in your app (not visible to the MCP server)'
+            : `${words.app} has to sign in before it can retry (not visible to the MCP server)`
+          : `${words.app}'s answer streams back to your app (not visible to the MCP server)`,
+    });
+  }
+  return hops;
 }

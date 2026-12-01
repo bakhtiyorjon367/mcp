@@ -28,17 +28,23 @@ const POS: Record<LocalNodeId, NodeBox> = {
 
 const LANE_TONE: Record<string, Tone> = {
   'desktop>local': 'mcp',
-  'local>desktop': 'mcp',
   'desktop>anthropic': 'model',
-  'anthropic>desktop': 'model',
 };
 
+// One arrow per caller: Claude Desktop calls both; every reply travels back along the same arrow.
 const LANE_TEXT: Record<string, { label: string; detail: string }> = {
-  'desktop>anthropic': { label: 'Claude Desktop → Anthropic', detail: 'Your prompt, the tool list, tool results' },
-  'anthropic>desktop': { label: 'Anthropic → Claude Desktop', detail: 'tool_use requests and the streamed answer' },
-  'desktop>local': { label: 'Claude Desktop → Local MCP', detail: 'JSON-RPC on the server’s stdin' },
-  'local>desktop': { label: 'Local MCP → Claude Desktop', detail: 'JSON-RPC replies on the server’s stdout' },
+  'desktop>anthropic': {
+    label: 'Claude Desktop → Anthropic',
+    detail: 'Up: your prompt, the tool list, tool results · back: tool_use requests and the streamed answer',
+  },
+  'desktop>local': {
+    label: 'Claude Desktop → Local MCP',
+    detail: 'JSON-RPC requests on the server’s stdin · replies come back on its stdout',
+  },
 };
+
+/** The arrow a hop rides: Desktop is always the caller, so a reply runs back along Desktop's arrow. */
+const arrowOf = (from: LocalNodeId, to: LocalNodeId) => (from === 'desktop' ? laneKey(from, to) : laneKey(to, from));
 
 const INFO: Record<string, InfoContent> = {
   anthropic: {
@@ -117,7 +123,8 @@ export function LocalPane({ collapsed }: { collapsed: boolean }) {
     const steps = STEPS.flatMap((step, si) => (step.phase === phase ? [{ step, si }] : []));
     return steps.flatMap(({ step, si }, n) =>
       step.hops.map((hop, hi): Hop => {
-        const key = laneKey(hop.from, hop.to);
+        const key = arrowOf(hop.from, hop.to);
+        const isRequest = hop.from === 'desktop';
         const last = n === steps.length - 1 && hi === step.hops.length - 1;
         return {
           from: hop.from,
@@ -126,8 +133,9 @@ export function LocalPane({ collapsed }: { collapsed: boolean }) {
           label: hop.label,
           caption: `${PHASE_LABEL[phase]} · ${LOCAL_NODE_NAME[hop.from]} → ${LOCAL_NODE_NAME[hop.to]} · ${step.title}`,
           tag: step.id,
+          lane: key,
           onStart: () => {
-            setCounts((c) => ({ ...c, [key]: (c[key] ?? 0) + 1 }));
+            if (isRequest) setCounts((c) => ({ ...c, [key]: (c[key] ?? 0) + 1 }));
             setReached(si);
           },
           onEnd: last ? onDone : undefined,
@@ -169,7 +177,7 @@ export function LocalPane({ collapsed }: { collapsed: boolean }) {
     detail: LANE_TEXT[key]!.detail,
     count: counts[key] ?? 0,
     onActivate: () =>
-      openSteps(STEPS.flatMap((s, i) => (s.hops.some((h) => laneKey(h.from, h.to) === key) ? [i] : []))),
+      openSteps(STEPS.flatMap((s, i) => (s.hops.some((h) => arrowOf(h.from, h.to) === key) ? [i] : []))),
   });
 
   const nodes: DiagramNode[] = [
@@ -210,7 +218,6 @@ export function LocalPane({ collapsed }: { collapsed: boolean }) {
       a: 'desktop',
       b: 'anthropic',
       ab: lane('desktop>anthropic'),
-      ba: lane('anthropic>desktop'),
       label: 'Messages API over HTTPS',
       labelSide: -1,
     },
@@ -218,7 +225,6 @@ export function LocalPane({ collapsed }: { collapsed: boolean }) {
       a: 'desktop',
       b: 'local',
       ab: lane('desktop>local'),
-      ba: lane('local>desktop'),
       label: 'stdin / stdout · JSON-RPC',
       labelSide: 1,
     },

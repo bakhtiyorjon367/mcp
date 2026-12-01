@@ -115,3 +115,21 @@
 .ghost__basis {
   font-size: var(--fs-xs);
 }
+
+.ghost .exchange {
+  width: 100%;
+}
+
+.ghost__inside {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-left: 14px;
+  padding: 4px 0 4px 12px;
+  border-left: 2px dotted var(--border-strong, var(--border));
+  font-size: var(--fs-sm);
+
+  > * {
+    max-width: 100%;
+  }
+}

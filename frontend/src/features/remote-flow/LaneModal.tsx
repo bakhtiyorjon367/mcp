@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useApi } from '../../shared/api';
 import { BRANDS, brandOf, type Brand } from '../../shared/brand';
 import { fmtTime } from '../../shared/format';
@@ -6,15 +6,15 @@ import { IconChevronLeft } from '../../shared/icons';
 import { Modal } from '../../shared/Modal';
 import type { EventFull } from '../../shared/types';
 import { OriginBadge, SampleBadge, StatusPill } from '../events/badges';
-import { EventDetail } from '../events/EventDetail';
+import { EventDetail, ExchangePart } from '../events/EventDetail';
 import { JsonView } from '../events/JsonView';
 import type { EventRow } from '../events/live';
 import { GHOST_LANES, laneInfo, type LaneEntry } from './remoteDiagram';
 import { SAMPLE_TOOLS } from './sampleFlows';
 import './LaneModal.scss';
 
-// Everything that travelled on one lane (newest first). Selecting an entry shows the
-// event detail — or, for hops the server can't see, a reconstruction.
+// Every exchange on one arrow (newest first): a request from the caller and the reply that came back
+// along the same arrow. Selecting one shows both — or, for hops the server can't see, a reconstruction.
 
 function ghostText(laneKey: string, brand: Brand): string[] {
   const { cloud } = BRANDS[brand];
@@ -22,38 +22,22 @@ function ghostText(laneKey: string, brand: Brand): string[] {
     const where = brand === 'openai' ? 'ChatGPT (web, desktop or mobile)' : 'claude.ai, Claude Desktop or the mobile app';
     const tools = brand === 'openai' ? "the app's tool list" : "the connector's tool list";
     return [
-      `When you chat in ${where}, your message, the conversation so far and ${tools} go to ${cloud}, where the model runs.`,
-      `chuncheon.uz never sees this hop. It only sees what ${cloud}'s MCP client sends next — the tools/call on the right edge.`,
+      `When you chat in ${where}, your message, the conversation so far and ${tools} go to ${cloud}, where the model runs. The answer streams back on the same connection.`,
+      `chuncheon.uz never sees this exchange. It only sees what ${cloud}'s MCP client sends in between — the tools/call on the ${cloud} → HTTPS MCP arrow.`,
     ];
   }
-  if (laneKey === 'anthropic>client') {
+  if (laneKey === 'client>google') {
     return [
-      `Once the tool result is back, the model writes its answer and ${cloud} streams it to your app.`,
-      'chuncheon.uz never sees this hop either.',
+      "With Google sign-in, your browser leaves chuncheon.uz and shows Google's own sign-in page.",
+      "chuncheon.uz can't see what happens there — it only gets you back on /oauth/google/callback.",
     ];
   }
-  return GOOGLE_GHOST_TEXT[laneKey] ?? [];
+  return [];
 }
 
-const GOOGLE_GHOST_TEXT: Record<string, string[]> = {
-  'client>google': [
-    "With Google sign-in, your browser leaves chuncheon.uz and shows Google's own sign-in page.",
-    "chuncheon.uz can't see what happens there — it only gets you back on /oauth/google/callback.",
-  ],
-  'google>client': ["Google's pages talk to your browser directly; chuncheon.uz can't observe them."],
-};
-
 function entryTitle({ row, role }: LaneEntry): string {
-  switch (role) {
-    case 'ghost-before':
-      return `Prompt → ${BRANDS[brandOf(row) ?? 'anthropic'].cloud} · before ${row.title}`;
-    case 'ghost-after':
-      return row.status === 401 ? `“Connect” card · after ${row.title}` : `Answer → your app · after ${row.title}`;
-    case 'response':
-      return `↩ reply · ${row.title}`;
-    default:
-      return row.title;
-  }
+  if (role === 'prompt') return `Your prompt → ${BRANDS[brandOf(row) ?? 'anthropic'].cloud} → answer · around ${row.title}`;
+  return row.title;
 }
 
 interface LaneModalProps {
@@ -86,14 +70,10 @@ export function LaneModal({ laneKey, brand, entries, onClose }: LaneModalProps) 
       }
     >
       {selected ? (
-        selected.role === 'ghost-before' || selected.role === 'ghost-after' ? (
-          <GhostDetail entry={selected} onOpenEvent={(row) => setSelected({ row, role: 'request' })} />
+        selected.role === 'prompt' ? (
+          <GhostDetail row={selected.row} onOpenEvent={(row) => setSelected({ row, role: 'exchange' })} />
         ) : (
-          <EventDetail
-            row={selected.row}
-            defaultTab="raw"
-            focus={selected.role === 'response' ? 'response' : 'request'}
-          />
+          <EventDetail row={selected.row} defaultTab="exchange" />
         )
       ) : (
         <div className="lane-modal">
@@ -103,20 +83,20 @@ export function LaneModal({ laneKey, brand, entries, onClose }: LaneModalProps) 
               {ghostText(laneKey, brand).map((text) => (
                 <p key={text}>{text}</p>
               ))}
-              {entries.some((e) => e.role.startsWith('ghost')) && (
+              {entries.some((e) => e.role === 'prompt') && (
                 <p className="muted">Pick an entry to see a reconstruction built from the real tool call.</p>
               )}
             </div>
           )}
           {entries.length === 0 ? (
-            <p className="empty">Nothing has travelled on this lane yet.</p>
+            <p className="empty">Nothing has travelled on this arrow yet.</p>
           ) : (
-            <ul className="lane-list" aria-label="Events on this lane, newest first">
+            <ul className="lane-list" aria-label="Exchanges on this arrow, newest first">
               {entries.map((entry) => (
                 <li key={`${entry.row.id}-${entry.role}`}>
                   <button
                     type="button"
-                    className={`lane-item tone-${entry.row.kind}${entry.role.startsWith('ghost') || !entry.row.observed ? ' is-ghost' : ''}`}
+                    className={`lane-item tone-${entry.row.kind}${entry.role === 'prompt' || !entry.row.observed ? ' is-ghost' : ''}`}
                     onClick={() => setSelected(entry)}
                   >
                     <span className="lane-item__time">{fmtTime(entry.row.ts)}</span>
@@ -125,7 +105,7 @@ export function LaneModal({ laneKey, brand, entries, onClose }: LaneModalProps) 
                       {entry.row.sample && <SampleBadge />}
                     </span>
                     <span className="lane-item__meta">
-                      <StatusPill status={entry.row.status} observed={entry.row.observed} />
+                      <StatusPill status={entry.row.status} observed={entry.role !== 'prompt' && entry.row.observed} />
                       <span className="lane-item__user">{entry.row.user?.username ?? '—'}</span>
                       <OriginBadge origin={entry.row.origin} />
                     </span>
@@ -166,8 +146,8 @@ function resultTextOf(full: EventFull | null): string | null {
   return typeof text?.text === 'string' ? text.text : null;
 }
 
-function GhostDetail({ entry, onOpenEvent }: { entry: LaneEntry; onOpenEvent: (row: EventRow) => void }) {
-  const { row, role } = entry;
+/** The chat around a relayed tool call — your prompt up to the cloud, the answer back — rebuilt from the real call. */
+function GhostDetail({ row, onOpenEvent }: { row: EventRow; onOpenEvent: (row: EventRow) => void }) {
   const remote = useApi<EventFull>(row.full ? null : `/api/events/${encodeURIComponent(row.id)}`);
   const full = row.full ?? remote.data;
   const call = toolCallOf(full);
@@ -175,136 +155,134 @@ function GhostDetail({ entry, onOpenEvent }: { entry: LaneEntry; onOpenEvent: (r
   const fromReal = Boolean(full && call.name);
   const brand = brandOf(row) ?? 'anthropic';
   const { app, cloud } = BRANDS[brand];
-
-  const openReal = (
-    <button type="button" className="btn btn--sm" onClick={() => onOpenEvent(row)}>
-      Open the real {row.title}
-    </button>
-  );
-  const basis = (
-    <p className="faint ghost__basis">
-      {remote.loading && !full
-        ? 'Loading the real tool call…'
-        : fromReal
-          ? `Built from the real ${row.title} at ${fmtTime(row.ts)} (tool name + arguments are real; the rest is illustrative).`
-          : 'Illustrative — the real arguments were not available.'}
-    </p>
-  );
-
-  if (role === 'ghost-before' && brand !== 'anthropic') {
-    return (
-      <div className="ghost">
-        <p>
-          Your app sent your message to {cloud}. The model saw the app's tools and decided to call{' '}
-          <code>{toolName}</code>. {cloud}'s MCP client then sent that call to chuncheon.uz — the part the server can
-          see.
-        </p>
-        <JsonView
-          label={`The model's decision (inside ${cloud} — format illustrative)`}
-          value={{ tool: toolName, arguments: call.args }}
-          expandAll
-        />
-        {basis}
-        {openReal}
-      </div>
-    );
-  }
-
-  if (role === 'ghost-before') {
-    return (
-      <div className="ghost">
-        <p>
-          Your app sent your message to Anthropic. The model saw the connector's tools and decided to call{' '}
-          <code>{toolName}</code>. Anthropic's MCP client then sent that call to chuncheon.uz — the part the server
-          can see.
-        </p>
-        <JsonView
-          label="App → Anthropic (reconstructed)"
-          value={{
-            model: 'claude-…',
-            tools: SAMPLE_TOOLS.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })),
-            messages: [{ role: 'user', content: '‹your message, e.g. “What files do I have on chuncheon.uz?”›' }],
-          }}
-          expandAll
-        />
-        <JsonView
-          label="The model asks for a tool (inside Anthropic)"
-          value={{
-            role: 'assistant',
-            stop_reason: 'tool_use',
-            content: [{ type: 'tool_use', id: 'toolu_01…', name: toolName, input: call.args }],
-          }}
-          expandAll
-        />
-        {basis}
-        {openReal}
-      </div>
-    );
-  }
-
-  if (row.status === 401 && brand !== 'anthropic') {
-    return (
-      <div className="ghost">
-        <p>
-          The server answered <strong>401</strong>, so {app} has no result to show. It has to follow the challenge —
-          OAuth discovery, then the sign-in page in your browser — before it can retry the call with a token.
-        </p>
-        {openReal}
-      </div>
-    );
-  }
-
-  if (row.status === 401) {
-    return (
-      <div className="ghost">
-        <p>
-          The server answered <strong>401</strong>, so there is no answer to stream yet. Instead your app shows a card
-          asking you to <strong>Connect</strong> the server.
-        </p>
-        <p>
-          Clicking Connect opens the sign-in popup in your browser (the Claude → OAuth lane). After you sign in, Claude
-          retries the same call with a token.
-        </p>
-        {openReal}
-      </div>
-    );
-  }
-
+  const anthropic = brand === 'anthropic';
+  const needsSignIn = row.status === 401;
   const result = resultTextOf(full);
-  if (brand !== 'anthropic') {
-    return (
-      <div className="ghost">
-        <p>
-          {cloud} handed the result of <code>{toolName}</code> to the model, which wrote the answer and sent it to
-          your {app} app — chuncheon.uz never sees it.
-        </p>
-        <JsonView
-          label="What the model got back (from the real call)"
-          value={{ tool: toolName, result: result ? result.slice(0, 240) : '…' }}
-        />
-        {basis}
-        {openReal}
-      </div>
+
+  const request = anthropic ? (
+    <JsonView
+      label="App → Anthropic (reconstructed)"
+      value={{
+        model: 'claude-…',
+        tools: SAMPLE_TOOLS.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema })),
+        messages: [{ role: 'user', content: '‹your message, e.g. “What files do I have on chuncheon.uz?”›' }],
+      }}
+      expandAll
+    />
+  ) : (
+    <JsonView
+      label={`${app} → ${cloud} (reconstructed — format illustrative)`}
+      value={{
+        messages: [{ role: 'user', content: '‹your message, e.g. “What files do I have on chuncheon.uz?”›' }],
+        tools: SAMPLE_TOOLS.map((t) => t.name),
+      }}
+      expandAll
+    />
+  );
+
+  const decision = anthropic ? (
+    <JsonView
+      label="The model asks for a tool (inside Anthropic)"
+      value={{ role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'toolu_01…', name: toolName, input: call.args }] }}
+      expandAll
+    />
+  ) : (
+    <JsonView
+      label={`The model's decision (inside ${cloud} — format illustrative)`}
+      value={{ tool: toolName, arguments: call.args }}
+      expandAll
+    />
+  );
+
+  let response: ReactNode;
+  if (needsSignIn) {
+    response = anthropic ? (
+      <p>
+        The server answered <strong>401</strong>, so there is no answer to stream. Your app shows a card asking you to{' '}
+        <strong>Connect</strong>; that opens the sign-in popup (Browser → OAuth), and afterwards Claude retries the same
+        call with a token.
+      </p>
+    ) : (
+      <p>
+        The server answered <strong>401</strong>, so {app} has no result to show. It has to sign in first — OAuth
+        discovery, then the sign-in page in your browser — and then retry the call with a token.
+      </p>
+    );
+  } else if (anthropic) {
+    const answer = result ? `Here's what I found:\n${result.slice(0, 240)}` : 'Here is what I found: …';
+    response = (
+      <JsonView
+        label="Anthropic → app (reconstructed)"
+        value={[
+          'event: content_block_delta',
+          `data: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: answer } })}`,
+          '',
+          'event: message_delta',
+          'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+        ].join('\n')}
+      />
+    );
+  } else {
+    response = (
+      <JsonView
+        label="What the model got back from the real call, before writing its answer"
+        value={{ tool: toolName, result: result ? result.slice(0, 240) : '…' }}
+      />
     );
   }
-  const answer = result ? `Here's what I found:\n${result.slice(0, 240)}` : 'Here is what I found: …';
-  const stream = [
-    'event: content_block_delta',
-    `data: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: answer } })}`,
-    '',
-    'event: message_delta',
-    'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
-  ].join('\n');
 
   return (
     <div className="ghost">
       <p>
-        Anthropic handed the result of <code>{toolName}</code> to the model, which wrote the answer. It streams to your
-        app as server-sent events — chuncheon.uz never sees it.
+        Your app sent your message to {cloud}. The model saw the {anthropic ? "connector's" : "app's"} tools and decided
+        to call <code>{toolName}</code>; {cloud}'s MCP client sent that call to chuncheon.uz (the part the server can
+        see), then the answer came back to your app.
       </p>
-      <JsonView label="Anthropic → app (reconstructed)" value={stream} />
-      {basis}
-      {openReal}
+      <div className="exchange">
+        <ExchangePart
+          direction="request"
+          route={`${app} app → ${cloud}`}
+          ghost
+          summary={
+            <>
+              <span>your message + the tool list</span>
+              <StatusPill status={null} observed={false} />
+            </>
+          }
+        >
+          {request}
+        </ExchangePart>
+        <div className="ghost__inside">
+          <p className="muted">
+            Meanwhile, inside {cloud}: the model calls <code>{toolName}</code> and {cloud} sends the real{' '}
+            <code>tools/call</code> to chuncheon.uz.
+          </p>
+          {decision}
+          <button type="button" className="btn btn--sm" onClick={() => onOpenEvent(row)}>
+            Open the real {row.title}
+          </button>
+        </div>
+        <ExchangePart
+          direction="response"
+          route={`${cloud} → ${app} app`}
+          ghost
+          summary={
+            <>
+              <span>{needsSignIn ? (anthropic ? '“Connect” card' : 'sign in first') : 'the answer, streamed'}</span>
+              <StatusPill status={null} observed={false} />
+            </>
+          }
+        >
+          {response}
+        </ExchangePart>
+      </div>
+      <p className="faint ghost__basis">
+        {remote.loading && !full
+          ? 'Loading the real tool call…'
+          : fromReal
+            ? `Built from the real ${row.title} at ${fmtTime(row.ts)} (tool name, arguments and result are real; the rest is illustrative).`
+            : 'Illustrative — the real arguments were not available.'}
+      </p>
     </div>
   );
 }

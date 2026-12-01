@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useApi } from '../../shared/api';
 import { CopyButton } from '../../shared/CopyButton';
-import { fmtDateTime, fmtMs, fmtRelative, fmtTime } from '../../shared/format';
+import { fmtBytes, fmtDateTime, fmtMs, fmtRelative, fmtTime } from '../../shared/format';
 import { useNow } from '../../shared/hooks';
 import { brandOf, nodeName } from '../../shared/brand';
 import { authMethodLabel, KIND_LABEL } from '../../shared/labels';
@@ -13,27 +13,21 @@ import type { EventRow } from './live';
 import { TokenView } from './TokenView';
 import './EventDetail.scss';
 
-export type Tab = 'overview' | 'request' | 'response' | 'token' | 'raw';
+export type Tab = 'overview' | 'exchange' | 'token' | 'raw';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
-  { id: 'request', label: 'Request' },
-  { id: 'response', label: 'Response' },
+  { id: 'exchange', label: 'Request & response' },
   { id: 'token', label: 'Token' },
   { id: 'raw', label: 'Raw' },
 ];
 
-/** Which message of the exchange an arrow carried: the request, or the reply on the way back. */
-export type Focus = 'request' | 'response';
-
-/** Everything about one event. Samples carry their payload; live rows load GET /api/events/{id}.
- *  With `focus` (opened from an arrow), Raw shows just the message that travelled on that arrow. */
-export function EventDetail({ row, defaultTab = 'overview', focus }: { row: EventRow; defaultTab?: Tab; focus?: Focus }) {
+/** Everything about one event. Samples carry their payload; live rows load GET /api/events/{id}. */
+export function EventDetail({ row, defaultTab = 'overview' }: { row: EventRow; defaultTab?: Tab }) {
   const remote = useApi<EventFull>(row.full ? null : `/api/events/${encodeURIComponent(row.id)}`);
   const full = row.full ?? remote.data;
   const event = full ?? row;
   const [tab, setTab] = useState<Tab>(defaultTab);
-  const [wholeExchange, setWholeExchange] = useState(false);
   const uid = useId();
   const now = useNow(10_000);
   const tokenCount = full
@@ -66,8 +60,8 @@ export function EventDetail({ row, defaultTab = 'overview', focus }: { row: Even
           </span>
         </div>
         <FlowArrow
-          from={nodeName(focus === 'response' ? event.to : event.from, brandOf(event) ?? 'anthropic')}
-          to={nodeName(focus === 'response' ? event.from : event.to, brandOf(event) ?? 'anthropic')}
+          from={nodeName(event.from, brandOf(event) ?? 'anthropic')}
+          to={nodeName(event.to, brandOf(event) ?? 'anthropic')}
           ghost={!event.observed}
         />
       </div>
@@ -92,31 +86,9 @@ export function EventDetail({ row, defaultTab = 'overview', focus }: { row: Even
 
       <div className="event-detail__panel" role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-tab-${tab}`}>
         {tab === 'overview' && <Overview row={row} full={full} loading={remote.loading} />}
-        {tab === 'request' && needsFull((f) => <HttpPartView part={f.request} side="request" />)}
-        {tab === 'response' &&
-          needsFull((f) =>
-            f.response ? (
-              <HttpPartView part={f.response} side="response" />
-            ) : (
-              <p className="muted">
-                {f.observed
-                  ? 'No response was recorded for this request.'
-                  : 'Reconstructed hop — chuncheon.uz never sees this request, so there is no response to show.'}
-              </p>
-            ),
-          )}
+        {tab === 'exchange' && needsFull((f) => <Exchange full={f} />)}
         {tab === 'token' && needsFull((f) => <Tokens full={f} />)}
-        {tab === 'raw' &&
-          (focus
-            ? needsFull((f) => (
-                <RawMessage
-                  full={f}
-                  focus={focus}
-                  whole={wholeExchange}
-                  onToggle={() => setWholeExchange((w) => !w)}
-                />
-              ))
-            : <JsonView value={full ?? row} />)}
+        {tab === 'raw' && <JsonView value={full ?? row} />}
       </div>
     </div>
   );
@@ -259,29 +231,110 @@ function PairTable({ title, rows }: { title: string; rows: [string, string][] })
   );
 }
 
-/** Raw view from an arrow: the one HTTP message that travelled on it, fully unfolded. */
-function RawMessage({ full, focus, whole, onToggle }: { full: EventFull; focus: Focus; whole: boolean; onToggle: () => void }) {
-  const part = full[focus];
-  const what = focus === 'response' ? 'the reply chuncheon.uz sent back' : 'the request that reached chuncheon.uz';
+// ---------- one exchange: the request and the reply that came back on the same arrow ----------
+
+/** A collapsible message of an exchange: a one-line summary that opens onto the full message. */
+export function ExchangePart({
+  direction,
+  route,
+  summary,
+  ghost = false,
+  children,
+}: {
+  direction: 'request' | 'response';
+  route: string;
+  summary: ReactNode;
+  ghost?: boolean;
+  children?: ReactNode;
+}) {
+  const head = (
+    <>
+      <span className="exchange__dir" aria-hidden="true">{direction === 'request' ? '→' : '↩'}</span>
+      <span className="exchange__title">{direction === 'request' ? 'Request' : 'Response'}</span>
+      <span className="exchange__route">{route}</span>
+      <span className="exchange__summary">{summary}</span>
+    </>
+  );
+  const classes = `exchange__part${ghost ? ' is-ghost' : ''}`;
+  if (!children) return <div className={`${classes} is-empty`}>{head}</div>;
   return (
-    <div className="event-detail__raw">
-      <div className="event-detail__raw-bar">
-        <span className="muted">{whole ? 'The whole exchange: request, reply and the server’s notes' : `On this arrow: ${what}`}</span>
-        <button type="button" className="btn btn--sm btn--ghost" onClick={onToggle}>
-          {whole ? 'Only this arrow' : 'Whole exchange'}
-        </button>
-      </div>
-      {whole ? (
-        <JsonView value={full} />
-      ) : part ? (
-        <JsonView value={part} expandAll />
-      ) : (
-        <p className="muted">
-          {full.observed
-            ? 'No response was recorded for this request.'
-            : 'Reconstructed hop — chuncheon.uz never sees this request, so there is no response to show.'}
-        </p>
-      )}
+    <details className={classes}>
+      <summary>{head}</summary>
+      <div className="exchange__body">{children}</div>
+    </details>
+  );
+}
+
+function bodySize(body: unknown): string | null {
+  if (body === null || body === undefined || body === '') return null;
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  return fmtBytes(new TextEncoder().encode(text).length);
+}
+
+function pathOf(url: string | undefined): string {
+  if (!url) return '—';
+  try {
+    const u = new URL(url);
+    return u.host === window.location.host ? u.pathname : `${u.host}${u.pathname}`;
+  } catch {
+    return url;
+  }
+}
+
+/** The request (caller → destination) and the reply (back along the same arrow), each collapsed to one line. */
+function Exchange({ full }: { full: EventFull }) {
+  const brand = brandOf(full) ?? 'anthropic';
+  const from = nodeName(full.from, brand);
+  const to = nodeName(full.to, brand);
+  const req = full.request;
+  const res = full.response;
+  const what = full.kind === 'mcp' && full.mcp_method ? `${full.mcp_method}${full.tool_name ? ` · ${full.tool_name}` : ''}` : null;
+  const reqSize = bodySize(req.body);
+  const resSize = res ? bodySize(res.body) : null;
+  const resType = res?.headers?.['content-type']?.split(';')[0];
+  return (
+    <div className="exchange">
+      <ExchangePart
+        direction="request"
+        route={`${from} → ${to}`}
+        ghost={!full.observed}
+        summary={
+          <>
+            <code>
+              {req.method ?? '—'} {pathOf(req.url)}
+            </code>
+            {what && <span>{what}</span>}
+            {reqSize && <span className="faint">{reqSize}</span>}
+            {!full.observed && <StatusPill status={null} observed={false} />}
+          </>
+        }
+      >
+        <HttpPartView part={req} side="request" />
+      </ExchangePart>
+      <ExchangePart
+        direction="response"
+        route={`${to} → ${from}`}
+        ghost={!full.observed}
+        summary={
+          res ? (
+            <>
+              <StatusPill status={res.status ?? null} />
+              {resType && <span className="faint">{resType}</span>}
+              {resSize && <span className="faint">{resSize}</span>}
+            </>
+          ) : (
+            <span className="muted">
+              {full.observed ? 'No response was recorded.' : 'Not visible to the MCP server — it never sees this hop.'}
+            </span>
+          )
+        }
+      >
+        {res ? <HttpPartView part={res} side="response" /> : undefined}
+      </ExchangePart>
+      <p className="faint exchange__hint">
+        Both messages travel on the same arrow: the request out to {to}, the response back to {from}. Click a line to
+        open it.
+      </p>
     </div>
   );
 }

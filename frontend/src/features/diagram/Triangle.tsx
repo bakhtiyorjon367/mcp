@@ -9,12 +9,13 @@ import {
 } from 'react';
 import type { IconComponent } from '../../shared/icons';
 import { useStore } from '../../shared/store';
-import { labelPath, lane, pointAt, segment, type NodeBox } from './geometry';
-import { laneKey, type PacketPlayer } from './PacketPlayer';
+import { labelPath, LANE_OFFSET, pointAt, segment, type NodeBox } from './geometry';
+import { hopLane, laneKey, type PacketPlayer } from './PacketPlayer';
 import './Triangle.scss';
 
-// One SVG used by both panes: three (or five) node cards, every edge drawn as two
-// directional lanes, plus chips/labels. Lanes and nodes are focusable buttons.
+// One SVG used by both panes: three (or five) node cards, edges drawn as one arrow per caller
+// (caller → destination; the reply travels back along the same arrow), plus chips/labels.
+// Arrows and nodes are focusable buttons.
 
 export interface DiagramNode extends NodeBox {
   id: string;
@@ -58,10 +59,10 @@ export interface DiagramChip {
 export interface DiagramEdge {
   a: string;
   b: string;
-  /** Lane a → b */
-  ab: DiagramLane;
-  /** Lane b → a */
-  ba: DiagramLane;
+  /** Arrow a → b: a calls b (b's replies travel back along it). */
+  ab?: DiagramLane;
+  /** Arrow b → a, only when b also calls a. With both, they sit side by side like road lanes. */
+  ba?: DiagramLane;
   label?: string;
   labelSide?: 1 | -1;
   chip?: DiagramChip;
@@ -115,6 +116,9 @@ interface Tip {
 
 const MARKERS = ['idle', 'hover', 'ghost', 'mcp', 'oauth', 'login', 'google', 'discovery', 'dashboard', 'model', 'error', 'neutral'];
 
+/** One arrow sits on the center line; two (each side calls the other) sit side by side. */
+const laneOffset = (edge: DiagramEdge) => (edge.ab && edge.ba ? LANE_OFFSET : 0);
+
 function activateOnKey(action?: () => void) {
   return (event: KeyboardEvent) => {
     if (!action || (event.key !== 'Enter' && event.key !== ' ')) return;
@@ -142,7 +146,9 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
   const visible = boxWidth > 0;
   const compact = visible && boxWidth < 460;
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const activeKey = current ? laneKey(current.from, current.to) : null;
+  const activeKey = current ? hopLane(current) : null;
+  // A reply runs back along the caller's arrow: point an arrowhead at the caller too.
+  const replying = current ? activeKey !== laneKey(current.from, current.to) : false;
   const marker = (tone: string) => `url(#${uid}-arrow-${tone})`;
 
   const showTip = (next: Tip) => setTip(next);
@@ -155,7 +161,7 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
   });
 
   const renderLane = (key: string, from: NodeBox, to: NodeBox, spec: DiagramLane, edge: DiagramEdge) => {
-    const seg = lane(from, to);
+    const seg = segment(from, to, laneOffset(edge));
     const active = activeKey === key && current;
     const hovered = tip?.key === key;
     const tone = active ? current.tone : hovered ? 'hover' : spec.ghost ? 'ghost' : 'idle';
@@ -191,14 +197,20 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
         })}
       >
         <path d={seg.d} className="tri__lane-hit" />
-        <path d={seg.d} ref={player.pathRef(key)} className="tri__lane-line" markerEnd={marker(tone)} />
+        <path
+          d={seg.d}
+          ref={player.pathRef(key)}
+          className="tri__lane-line"
+          markerEnd={marker(tone)}
+          markerStart={active && replying ? marker(tone) : undefined}
+        />
       </g>
     );
   };
 
-  const renderBubble = (key: string, from: NodeBox, to: NodeBox, count: number | undefined, at: number) => {
+  const renderBubble = (key: string, from: NodeBox, to: NodeBox, edge: DiagramEdge, count: number | undefined, at: number) => {
     if (!count) return null;
-    const p = pointAt(lane(from, to), at);
+    const p = pointAt(segment(from, to, laneOffset(edge)), at);
     return (
       <g key={`b-${key}`} className="tri__bubble" transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}>
         <circle r={compact ? 11.5 : count > 99 ? 10 : 8.5} />
@@ -258,7 +270,7 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
               markerWidth="8.5"
               markerHeight="8.5"
               markerUnits="userSpaceOnUse"
-              orient="auto"
+              orient="auto-start-reverse"
             >
               <path d="M0.6 0.8 9.4 5 0.6 9.2z" className={`tri__arrow arrow-${tone} tone-${tone}`} />
             </marker>
@@ -344,14 +356,14 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
             );
           })}
 
-        {/* Lanes (two per edge) */}
+        {/* Arrows (one per caller) */}
         {edges.map((edge) => {
           const a = byId.get(edge.a);
           const b = byId.get(edge.b);
           if (!a || !b) return null;
           return [
-            renderLane(laneKey(edge.a, edge.b), a, b, edge.ab, edge),
-            renderLane(laneKey(edge.b, edge.a), b, a, edge.ba, edge),
+            edge.ab && renderLane(laneKey(edge.a, edge.b), a, b, edge.ab, edge),
+            edge.ba && renderLane(laneKey(edge.b, edge.a), b, a, edge.ba, edge),
           ];
         })}
 
@@ -362,8 +374,8 @@ export function Triangle({ width, height, nodes, edges, links = [], frames = [],
           if (!a || !b) return null;
           const at = edge.bubbleAt ?? 0.3;
           return [
-            renderBubble(laneKey(edge.a, edge.b), a, b, edge.ab.count, at),
-            renderBubble(laneKey(edge.b, edge.a), b, a, edge.ba.count, at),
+            renderBubble(laneKey(edge.a, edge.b), a, b, edge, edge.ab?.count, at),
+            renderBubble(laneKey(edge.b, edge.a), b, a, edge, edge.ba?.count, at),
           ];
         })}
 

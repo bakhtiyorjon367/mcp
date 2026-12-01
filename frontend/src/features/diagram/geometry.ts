@@ -1,4 +1,4 @@
-// Geometry for the triangle diagrams: node boxes, two parallel lanes per edge, edge labels.
+// Geometry for the triangle diagrams: node boxes, arrows (side by side when both ends call each other), edge labels.
 
 export interface Pt {
   x: number;
@@ -25,6 +25,7 @@ export interface Segment {
   d: string;
 }
 
+/** Sideways shift of each arrow when an edge carries one in each direction. */
 export const LANE_OFFSET = 6;
 const GAP = 7; // breathing room between a card and the arrow tip
 
@@ -51,11 +52,6 @@ export function segment(a: NodeBox, b: NodeBox, offset = 0, gap = GAP): Segment 
   const start = { x: a.cx + ux * ta + nx * offset, y: a.cy + uy * ta + ny * offset };
   const end = { x: b.cx - ux * tb + nx * offset, y: b.cy - uy * tb + ny * offset };
   return { start, end, ux, uy, nx, ny, d: `M${r1(start.x)} ${r1(start.y)} L${r1(end.x)} ${r1(end.y)}` };
-}
-
-/** The lane carrying traffic a → b. Each direction sits on its own side, like road lanes. */
-export function lane(a: NodeBox, b: NodeBox): Segment {
-  return segment(a, b, LANE_OFFSET);
 }
 
 export function pointAt(seg: Segment, t: number, sideways = 0): Pt {

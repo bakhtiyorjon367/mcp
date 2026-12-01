@@ -130,17 +130,102 @@
   font-size: var(--fs-xs);
 }
 
-.event-detail__raw {
+
+
+// ---------- one exchange (request + response), each a collapsible line ----------
+
+.exchange {
   display: grid;
   gap: 8px;
   min-width: 0;
 }
 
-.event-detail__raw-bar {
-  display: flex;
+.exchange__part {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+
+  &.is-ghost {
+    border-style: dashed;
+  }
+
+  > summary,
+  &.is-empty {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 9px 12px;
+    font-size: var(--fs-sm);
+  }
+
+  > summary {
+    cursor: pointer;
+    list-style: none;
+    border-radius: var(--r-md);
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    &::before {
+      content: '';
+      width: 7px;
+      height: 7px;
+      border-right: 1.6px solid currentColor;
+      border-bottom: 1.6px solid currentColor;
+      transform: rotate(-45deg);
+      transition: transform 0.15s;
+      opacity: 0.6;
+    }
+
+    &:hover {
+      background: var(--surface-2);
+    }
+  }
+
+  &[open] > summary {
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--r-md) var(--r-md) 0 0;
+
+    &::before {
+      transform: rotate(45deg);
+    }
+  }
+}
+
+.exchange__dir {
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.exchange__title {
+  font-weight: 650;
+}
+
+.exchange__route {
+  color: var(--text-muted);
+}
+
+.exchange__summary {
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--fs-sm);
+  gap: 6px 10px;
+  min-width: 0;
+  margin-left: auto;
+
+  code {
+    overflow-wrap: anywhere;
+  }
+}
+
+.exchange__body {
+  min-width: 0;
+  padding: 12px;
+}
+
+.exchange__hint {
+  font-size: var(--fs-xs);
 }

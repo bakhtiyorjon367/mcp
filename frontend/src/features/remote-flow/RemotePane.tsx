@@ -329,7 +329,6 @@ export function RemotePane() {
       a: 'client',
       b: 'anthropic',
       ab: lane('client>anthropic'),
-      ba: lane('anthropic>client'),
       label: 'your chat · not visible to the MCP server',
       labelSide: -1,
     },
@@ -337,7 +336,6 @@ export function RemotePane() {
       a: 'anthropic',
       b: 'mcp',
       ab: lane('anthropic>mcp'),
-      ba: lane('mcp>anthropic'),
       label: 'MCP over HTTPS · POST /mcp',
       labelSide: -1,
     },
@@ -345,7 +343,8 @@ export function RemotePane() {
       a: 'client',
       b: 'oauth',
       ab: lane('client>oauth'),
-      ba: lane('oauth>client'),
+      // Only when the server fetched a client's metadata from a host that isn't a cloud (rare).
+      ba: lanes.has('oauth>client') ? lane('oauth>client') : undefined,
       label: 'sign-in popup',
       labelSide: -1,
       dim: !signInActive,
@@ -354,13 +353,13 @@ export function RemotePane() {
       a: 'anthropic',
       b: 'oauth',
       ab: lane('anthropic>oauth'),
-      ba: lane('oauth>anthropic'),
+      ba: lane('oauth>anthropic'), // the server fetches the app's client metadata (CIMD)
       label: `${words.app} gets its token here`,
       labelSide: -1,
       dim: !signInActive,
     },
-    { a: 'oauth', b: 'google', ab: lane('oauth>google'), ba: lane('google>oauth'), dim: !googleActive, bubbleAt: 0.2 },
-    { a: 'client', b: 'google', ab: lane('client>google'), ba: lane('google>client'), dim: !googleActive },
+    { a: 'oauth', b: 'google', ab: lane('oauth>google'), dim: !googleActive, bubbleAt: 0.2 },
+    { a: 'client', b: 'google', ab: lane('client>google'), dim: !googleActive },
   ];
 
 
