@@ -20,6 +20,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ from .store import LegacyMcpSession, short_session_id
 from .tokens import inspect_token
 
 router = APIRouter()
+log = logging.getLogger("lab.mcp")
 
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo"
@@ -250,43 +252,45 @@ async def run_tool(name: str, args: dict, caller: Caller) -> tuple[dict, str]:
 
 # ---------------------------------------------------------------- legacy session ids
 
-SESSION_ID_VERSION = "ms1"
 SESSION_RESTORE_WINDOW = 24 * 3600   # older session ids are not rebuilt after a restart
+HEX = set("0123456789abcdef")
 
 
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def _session_signature(body: str) -> str:
+def _session_mac(head: str) -> str:
     key = rt().keys.derived_secret("mcp-session-id")
-    return _b64(hmac.new(key, body.encode(), hashlib.sha256).digest())
+    return hmac.new(key, head.encode(), hashlib.sha256).hexdigest()[:12]
 
 
-def new_session_id(protocol_version: str, client_info: dict | None) -> str:
-    """Mcp-Session-Id = ms1.<payload>.<signature>; payload = nonce, created, protocol version, client name.
+def new_session_id() -> str:
+    """32 lowercase hex characters: creation minute (8) + random (12) + HMAC of both (12).
 
-    Sessions live in memory, and a restart (every deploy) used to forget them: each client's next request got
-    a 404 and had to start over with initialize. A signed id lets the restarted server rebuild the session
-    instead. It grants nothing — every request is still checked against its own Bearer token."""
-    payload = {"n": secrets.token_urlsafe(12), "t": int(time.time()), "v": protocol_version,
-               "c": str((client_info or {}).get("name") or "")[:40]}
-    body = _b64(json.dumps(payload, separators=(",", ":")).encode())
-    return f"{SESSION_ID_VERSION}.{body}.{_session_signature(body)}"
+    The same shape as a UUID's hex form, which every client carries intact — Gemini could not bring a longer
+    id (with dots) back after its sign-in step. Sessions live in memory; the HMAC lets a restarted server
+    recognise its own ids and rebuild the session instead of answering 404 (which made every client
+    re-initialize after each deploy). The id grants nothing: every request is still checked by its token."""
+    head = f"{int(time.time() // 60):08x}{secrets.token_hex(6)}"
+    return head + _session_mac(head)
 
 
-def signed_session_payload(session_id: str) -> dict | None:
-    """The payload of a session id this server issued and that is still young enough, else None."""
-    parts = session_id.split(".")
-    if len(parts) != 3 or parts[0] != SESSION_ID_VERSION or not hmac.compare_digest(parts[2], _session_signature(parts[1])):
+def signed_session_created_at(session_id: str) -> float | None:
+    """When this server issued `session_id` (signature checked, under 24 h old), else None."""
+    if len(session_id) != 32 or not set(session_id) <= HEX:
         return None
-    try:
-        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
-    except Exception:
+    head, mac = session_id[:20], session_id[20:]
+    if not hmac.compare_digest(mac, _session_mac(head)):
         return None
-    if not isinstance(payload, dict) or time.time() - float(payload.get("t", 0)) > SESSION_RESTORE_WINDOW:
-        return None
-    return payload
+    created = int(head[:8], 16) * 60
+    return created if time.time() - created <= SESSION_RESTORE_WINDOW else None
+
+
+def _what_is_wrong_with(session_id: str) -> str:
+    """For an unknown id: did the client cut it short or change its case? (Evidence instead of guesses.)"""
+    issued = rt().mem.mcp_sessions
+    if any(known.startswith(session_id) for known in issued):
+        return f" — it is the first {len(session_id)} characters of a session this server issued: the client cut it short"
+    if any(known.lower() == session_id.lower() for known in issued):
+        return " — it matches an issued session except for upper/lower case: the client changed it"
+    return ""
 
 
 def restore_session(session_id: str, request: Request, ann: dict) -> LegacyMcpSession | None:
@@ -295,19 +299,21 @@ def restore_session(session_id: str, request: Request, ann: dict) -> LegacyMcpSe
     if session_id in mem.ended_mcp_sessions:
         check(ann, "Mcp-Session-Id", False, "this session was ended (DELETE or a revoked connection) → 404")
         return None
-    payload = signed_session_payload(session_id)
-    if not payload:
-        check(ann, "Mcp-Session-Id", False, f"not issued by this server, or older than {SESSION_RESTORE_WINDOW // 3600} h "
-              "→ 404: the client starts over with initialize")
+    created = signed_session_created_at(session_id)
+    if created is None:
+        problem = _what_is_wrong_with(session_id)
+        check(ann, "Mcp-Session-Id", False, f"unknown ({len(session_id)} characters){problem} → 404: the client starts "
+              f"over with initialize")
+        log.warning("unknown Mcp-Session-Id from %s: %d chars%s", origin_of(request)["label"], len(session_id), problem)
         return None
-    session = LegacyMcpSession(id=session_id, protocol_version=str(payload.get("v")),
-                               client_info={"name": payload["c"]} if payload.get("c") else None, capabilities=None,
-                               created_at=float(payload["t"]), origin_label=origin_of(request)["label"],
-                               last_seen=time.time())
+    header_version = request.headers.get("mcp-protocol-version")
+    version = header_version if header_version in LEGACY_PROTOCOL_VERSIONS else LEGACY_PROTOCOL_VERSIONS[0]
+    session = LegacyMcpSession(id=session_id, protocol_version=version, client_info=None, capabilities=None,
+                               created_at=float(created), origin_label=origin_of(request)["label"], last_seen=time.time())
     mem.mcp_sessions[session_id] = session
-    check(ann, "Mcp-Session-Id", True, "not in memory (the server restarted), but its signature is this server's "
+    check(ann, "Mcp-Session-Id", True, "not in memory (the server restarted), but signed by this server "
           "→ session rebuilt, no 404")
-    stored(ann, "MCP session", f"{short_session_id(session_id)} rebuilt in server memory (protocol {session.protocol_version})")
+    stored(ann, "MCP session", f"{short_session_id(session_id)} rebuilt in server memory (protocol {version})")
     return session
 
 
@@ -442,7 +448,7 @@ def legacy_initialize(request: Request, message: dict, params: dict, caller: Cal
     requested = params.get("protocolVersion")
     negotiated = requested if requested in LEGACY_PROTOCOL_VERSIONS else LEGACY_PROTOCOL_VERSIONS[0]
     now = time.time()
-    session = LegacyMcpSession(id=new_session_id(negotiated, params.get("clientInfo")), protocol_version=negotiated, client_info=params.get("clientInfo"),
+    session = LegacyMcpSession(id=new_session_id(), protocol_version=negotiated, client_info=params.get("clientInfo"),
                                capabilities=params.get("capabilities"), created_at=now, last_seen=now, requests=1,
                                origin_label=(caller.origin or {}).get("label", ""),
                                user_id=str(caller.user["_id"]) if caller.user else None,
@@ -617,7 +623,7 @@ async def mcp_delete(request: Request):
         return Response(status_code=405, headers={"Allow": "POST"})
     mem = rt().mem
     session = mem.mcp_sessions.pop(session_id, None)
-    known = session is not None or (session_id not in mem.ended_mcp_sessions and signed_session_payload(session_id) is not None)
+    known = session is not None or (session_id not in mem.ended_mcp_sessions and signed_session_created_at(session_id) is not None)
     if known:
         mem.ended_mcp_sessions[session_id] = time.time()   # ended stays ended: never rebuilt from its signature
         stored(ann, "MCP session", f"{short_session_id(session_id)} ended — the client starts a new one with initialize")

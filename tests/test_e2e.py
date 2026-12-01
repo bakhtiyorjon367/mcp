@@ -390,15 +390,21 @@ def test_gemini_style_client(base):
 
 
 def test_legacy_session_survives_a_restart(base):
-    """Mcp-Session-Id is signed: after a restart the server rebuilds the session instead of answering 404 (which
-    made every Gemini backend re-initialize after each deploy). Forged and ended sessions still get 404."""
+    """Mcp-Session-Id carries an HMAC: after a restart the server rebuilds the session instead of answering 404 (which
+    made every Gemini backend re-initialize after each deploy). Forged, cut-short and ended sessions still get 404."""
     init = rpc("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "google", "version": "1"})
     r = httpx.post(f"{base}/mcp", json=init, headers={"user-agent": "Google"})
     sid = r.headers["mcp-session-id"]
-    assert sid.startswith("ms1.") and sid.count(".") == 2
+    assert len(sid) == 32 and set(sid) <= set("0123456789abcdef")    # the shape of a UUID's hex: Gemini carries it intact
     h = {"Mcp-Session-Id": sid, "MCP-Protocol-Version": "2025-06-18", "user-agent": "Google"}
-    forged = {**h, "Mcp-Session-Id": sid[:-1] + ("A" if sid[-1] != "A" else "B")}
+    forged = {**h, "Mcp-Session-Id": sid[:-1] + ("0" if sid[-1] != "0" else "1")}
     assert httpx.post(f"{base}/mcp", json=rpc("tools/list", 2), headers=forged).status_code == 404
+    cut = {**h, "Mcp-Session-Id": sid[:24]}
+    assert httpx.post(f"{base}/mcp", json=rpc("tools/list", 2), headers=cut).status_code == 404
+    admin = admin_browser(base)
+    cut_event = next(e for e in admin.get("/api/events").json()["events"] if e["status"] == 404 and e["mcp_method"] == "tools/list")
+    checks = admin.get(f"/api/events/{cut_event['id']}").json()["checks"]
+    assert any("cut it short" in c["detail"] for c in checks), checks       # the 404 says what the client did
 
     with restarted_server() as after_restart:
         r = httpx.post(f"{after_restart}/mcp", json=rpc("tools/list", 3), headers=h)

@@ -87,8 +87,8 @@ class GoogleState:
 
 
 def short_session_id(session_id: str) -> str:
-    """For display: signed ids (ms1.<payload>.<signature>) all start alike, so show part of the signature."""
-    return (session_id.rsplit(".", 1)[-1] if session_id.startswith("ms1.") else session_id)[:8] + "…"
+    """For display: a signed id starts with its creation minute (same for many sessions), so show the random part."""
+    return (session_id[8:16] if len(session_id) == 32 else session_id[:8]) + "…"
 
 
 @dataclass
