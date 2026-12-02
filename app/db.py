@@ -83,14 +83,11 @@ class Database:
 SAMPLE_USERS = [
     {"username": "admin", "name": "Lab Admin", "email": "admin@chuncheon.uz", "role": "admin"},
     {"username": "alice", "name": "Alice Kim", "email": "alice@chuncheon.uz", "role": "user"},
-    {"username": "bobur", "name": "Bobur Karimov", "email": "bobur@chuncheon.uz", "role": "user"},
-    {"username": "jisoo", "name": "Jisoo Park", "email": "jisoo@chuncheon.uz", "role": "user"},
-    {"username": "dilnoza", "name": "Dilnoza Rahimova", "email": "dilnoza@chuncheon.uz", "role": "user"},
 ]
 
 
 async def seed_users(db: Database, cfg: Config) -> list[str]:
-    """Create the 5 sample users if they don't exist yet. Returns the usernames created."""
+    """Create the sample users (admin, alice) if they don't exist yet. Returns the usernames created."""
     created = []
     for sample in SAMPLE_USERS:
         if await db.users.find_one({"username": sample["username"]}):

@@ -452,7 +452,7 @@ def _login_page(request: Request, *, flow: OAuthFlow | None = None, next_url: st
                 status: int = 200) -> HTMLResponse:
     csrf = request.cookies.get(CSRF_COOKIE) or secrets.token_urlsafe(16)
     response = page(request, "login.html", status=status, flow=flow, next_url=next_url, error=error, csrf=csrf,
-                    google_enabled=config.google_enabled, sample_users=["alice", "bobur", "jisoo", "dilnoza"])
+                    google_enabled=config.google_enabled, sample_users=["alice"])
     response.set_cookie(CSRF_COOKIE, csrf, httponly=True, secure=config.cookie_secure, samesite="lax", path="/")
     return response
 

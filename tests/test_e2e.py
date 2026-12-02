@@ -76,6 +76,12 @@ def base(tmp_path_factory):
                 break
         except httpx.HTTPError:
             time.sleep(0.1)
+    # The app seeds only admin and alice; the multi-user tests add their people the way an admin would.
+    admin = admin_browser(url)
+    for username in ("bobur", "jisoo", "dilnoza"):
+        r = admin.post("/api/users", json={"username": username, "name": username.title(),
+                                           "email": f"{username}@example.com", "password": PASSWORD})
+        assert r.status_code == 201, r.text
     yield url
     proc.terminate()
     proc.wait(10)
