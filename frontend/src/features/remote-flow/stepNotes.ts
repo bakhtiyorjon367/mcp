@@ -55,6 +55,9 @@ export function stepNote(full: EventFull): StepNote {
   };
   const cookie = (name: string): NotePair[] =>
     setCookie?.startsWith(`${name}=`) ? [['set-cookie', setCookie.split(';')[0] ?? setCookie]] : [];
+  // A redirect: where it sends the browser (location without its query), then the values it carries.
+  const redirect = (keys: string[]): NotePair[] =>
+    location ? [['location', location.split('?')[0] ?? location], ...pick(queryOf(location), keys)] : [];
 
   switch (full.step) {
     case 'oauth.authorize':
@@ -63,12 +66,12 @@ export function stepNote(full: EventFull): StepNote {
       break;
     case 'login.password':
       note.sent = pick(body, ['username', 'password']);
-      note.got = cookie('lab_session');
+      note.got = [...cookie('lab_session'), ...redirect(['flow'])];
       break;
     case 'google.start':
       // The browser only names its flow; the 302 hands it the server's own Google authorize URL.
       note.sent = pick(query, ['flow']);
-      note.got = location ? [['location', location.split('?')[0] ?? location], ...pick(queryOf(location), AUTHORIZE)] : [];
+      note.got = redirect(AUTHORIZE);
       break;
     case 'google.redirect':
       note.title = `GET ${hostOf(req.url ?? '')}`;
@@ -76,7 +79,7 @@ export function stepNote(full: EventFull): StepNote {
       break;
     case 'google.callback':
       note.sent = pick(query, ['code', 'state']);
-      note.got = cookie('lab_session');
+      note.got = [...cookie('lab_session'), ...redirect(['flow'])];
       break;
     case 'google.token':
       note.sent = pick(body, ['code', 'client_id', 'client_secret', 'code_verifier']);
@@ -89,7 +92,8 @@ export function stepNote(full: EventFull): StepNote {
         .map((c) => c.trim())
         .find((c) => c.startsWith('lab_session='));
       note.sent = [...pick(body, ['decision']), ...(session ? ([['cookie', session]] as NotePair[]) : [])];
-      note.got = pick(queryOf(location), ['code', 'state', 'error']);
+      // The redirect to the app's own redirect_uri (claude.ai/api/mcp/auth_callback), with the code.
+      note.got = redirect(['code', 'state', 'error']);
       break;
     }
     case 'oauth.callback_redirect':

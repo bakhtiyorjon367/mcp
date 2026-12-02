@@ -397,33 +397,6 @@
   }
 }
 
-// ---- Tooltip (HTML, positioned over the SVG) ----
-.tri__tip {
-  position: absolute;
-  z-index: 3;
-  display: grid;
-  gap: 2px;
-  width: max-content;
-  max-width: 250px;
-  padding: 6px 9px;
-  border-radius: var(--r-sm);
-  background: var(--inverse);
-  color: var(--on-inverse);
-  font-size: var(--fs-xs);
-  line-height: 1.4;
-  box-shadow: var(--shadow-2);
-  pointer-events: none;
-
-  strong {
-    font-size: var(--fs-sm);
-    font-weight: 650;
-  }
-
-  span {
-    opacity: 0.85;
-  }
-}
-
 // ---- Narrow layout: the SVG is scaled down, so small text is drawn bigger ----
 .tri[data-compact] {
   .tri__chip text {

@@ -2,7 +2,8 @@ import type { NotePair, StepNote } from './stepNotes';
 import './StepCard.scss';
 
 // One demo step, shown openly next to its arrow: the status code, the key: value pairs sent (→)
-// and the ones that came back (←). Long values are cut at the card's edge.
+// and the ones that came back (←). A step that is only the reply (its request was an earlier step)
+// shows just what came back. Long values are cut at the card's edge.
 
 function statusTone(status: number): string {
   if (status >= 400) return 'tone-error';
@@ -26,7 +27,17 @@ function Pairs({ dir, pairs }: { dir: '→' | '←'; pairs: NotePair[] }) {
   );
 }
 
-export function StepCard({ step, note, replied }: { step: number; note: StepNote; replied: boolean }) {
+export function StepCard({
+  step,
+  note,
+  replied,
+  replyOnly = false,
+}: {
+  step: number;
+  note: StepNote;
+  replied: boolean;
+  replyOnly?: boolean;
+}) {
   return (
     <div className="step-card">
       <div className="step-card__head">
@@ -37,7 +48,7 @@ export function StepCard({ step, note, replied }: { step: number; note: StepNote
           <span className={`step-card__status ${statusTone(note.status)}`}>{note.status}</span>
         )}
       </div>
-      {note.sent.length > 0 && <Pairs dir="→" pairs={note.sent} />}
+      {!replyOnly && note.sent.length > 0 && <Pairs dir="→" pairs={note.sent} />}
       {replied && note.got.length > 0 && <Pairs dir="←" pairs={note.got} />}
     </div>
   );

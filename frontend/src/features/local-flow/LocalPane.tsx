@@ -32,15 +32,9 @@ const LANE_TONE: Record<string, Tone> = {
 };
 
 // One arrow per caller: Claude Desktop calls both; every reply travels back along the same arrow.
-const LANE_TEXT: Record<string, { label: string; detail: string }> = {
-  'desktop>anthropic': {
-    label: 'Claude Desktop → Anthropic',
-    detail: 'Up: your prompt, the tool list, tool results · back: tool_use requests and the streamed answer',
-  },
-  'desktop>local': {
-    label: 'Claude Desktop → Local MCP',
-    detail: 'JSON-RPC requests on the server’s stdin · replies come back on its stdout',
-  },
+const LANE_TEXT: Record<string, { label: string }> = {
+  'desktop>anthropic': { label: 'Claude Desktop → Anthropic' },
+  'desktop>local': { label: 'Claude Desktop → Local MCP' },
 };
 
 /** The arrow a hop rides: Desktop is always the caller, so a reply runs back along Desktop's arrow. */
@@ -174,7 +168,6 @@ export function LocalPane({ collapsed }: { collapsed: boolean }) {
 
   const lane = (key: string): DiagramLane => ({
     label: LANE_TEXT[key]!.label,
-    detail: LANE_TEXT[key]!.detail,
     count: counts[key] ?? 0,
     onActivate: () =>
       openSteps(STEPS.flatMap((s, i) => (s.hops.some((h) => arrowOf(h.from, h.to) === key) ? [i] : []))),
@@ -188,7 +181,6 @@ export function LocalPane({ collapsed }: { collapsed: boolean }) {
       short: 'Anthropic',
       sub: "Claude's model · cloud",
       icon: IconCloud,
-      hint: 'Runs the model — never talks to the local server',
       onActivate: () => setInfo(INFO.anthropic!),
     },
     {
@@ -198,7 +190,6 @@ export function LocalPane({ collapsed }: { collapsed: boolean }) {
       short: 'Desktop',
       sub: 'MCP client · your computer',
       icon: IconLaptop,
-      hint: 'Launches the server and relays every message',
       onActivate: () => setInfo(INFO.desktop!),
     },
     {
@@ -208,7 +199,6 @@ export function LocalPane({ collapsed }: { collapsed: boolean }) {
       short: 'Local MCP',
       sub: 'child process · stdin/stdout',
       icon: IconTerminal,
-      hint: 'A program on your computer, started by Claude Desktop',
       onActivate: () => setInfo(INFO.local!),
     },
   ];

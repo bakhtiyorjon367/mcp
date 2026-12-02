@@ -179,6 +179,8 @@ interface SampleNote {
   row: EventRow;
   step: number;
   replied: boolean;
+  /** The step is only the reply; its request was an earlier step. */
+  replyOnly: boolean;
 }
 
 interface SampleScript {
@@ -229,8 +231,9 @@ function useSampleSteps(player: PacketPlayer, config: PublicConfig) {
       const row = sampleRow(s, beat.event);
       const step = b + 1;
       const steps = s.beats.length;
+      const replyOnly = beat.part === 'reply';
       setState({ variant: s.variant, step, steps });
-      setNote({ row, step, replied: beat.part === 'reply' });
+      setNote({ row, step, replied: replyOnly, replyOnly });
       const caption = `Step ${step} of ${steps}`;
       const [request, reply] = hopsForEvent(row, { wrapPrompt: false });
       const hops: Hop[] = [];
@@ -240,7 +243,7 @@ function useSampleSteps(player: PacketPlayer, config: PublicConfig) {
       }
       if (beat.part !== 'request' && reply) {
         const replied = () => {
-          if (run.current === token) setNote({ row, step, replied: true });
+          if (run.current === token) setNote({ row, step, replied: true, replyOnly });
         };
         hops.push({ ...reply, caption, holdMs: 300, onStart: replied });
       }
@@ -367,7 +370,6 @@ export function RemotePane() {
 
   const lane = (key: string): DiagramLane => ({
     label: laneInfo(key, brand).label,
-    detail: laneInfo(key, brand).detail || undefined,
     count: lanes.get(key)?.length ?? 0,
     ghost: GHOST_LANES.has(key),
     onActivate: () => setDialog({ type: 'lane', key }),
@@ -381,7 +383,6 @@ export function RemotePane() {
       short: words.cloud,
       sub: words.model,
       icon: IconCloud,
-      hint: `${words.app}'s MCP client runs here`,
       onActivate: () => info('anthropic'),
     },
     {
@@ -392,7 +393,6 @@ export function RemotePane() {
       sub: words.apps,
       icon: IconDevices,
       badge: directBadge,
-      hint: directBadge ? `Latest MCP traffic came from ${directBadge}` : 'The app you chat in',
       onActivate: () => info('client'),
     },
     {
@@ -403,7 +403,6 @@ export function RemotePane() {
       sub: '/mcp · tools + files',
       icon: IconServer,
       badge: 'files',
-      hint: `Click to see the files ${words.app} can read`,
       onActivate: () => setDialog({ type: 'files' }),
     },
     {
@@ -414,7 +413,6 @@ export function RemotePane() {
       sub: 'login · tokens',
       icon: IconShieldKey,
       shadowed: !signInActive,
-      hint: signInActive ? 'Sign-in traffic in the last minute' : 'Wakes up when someone signs in',
       onActivate: () => info('oauth'),
     },
     {
@@ -425,7 +423,6 @@ export function RemotePane() {
       icon: IconCircleG,
       small: true,
       shadowed: !googleActive,
-      hint: 'Only for “Continue with Google”',
       onActivate: () => info('google'),
     },
   ];
@@ -475,7 +472,7 @@ export function RemotePane() {
 
   // The open card of the step on screen (essentials only; the arrow's pop-up still has everything).
   const card = note?.row.full ? (
-    <StepCard step={note.step} note={stepNote(note.row.full)} replied={note.replied} />
+    <StepCard step={note.step} note={stepNote(note.row.full)} replied={note.replied} replyOnly={note.replyOnly} />
   ) : null;
   const noteLane = note ? laneKey(note.row.from, note.row.to) : '';
   const notePlace = NOTE_AT[noteLane];
@@ -510,7 +507,6 @@ export function RemotePane() {
               type="button"
               className="btn remote__step-btn"
               aria-label="Previous step"
-              title="Previous step (←)"
               disabled={sample.step <= 1}
               onClick={() => move(-1)}
             >
@@ -525,7 +521,6 @@ export function RemotePane() {
               type="button"
               className="btn remote__step-btn"
               aria-label="Next step"
-              title="Next step (→)"
               disabled={sample.step >= sample.steps}
               onClick={() => move(1)}
             >

@@ -28,16 +28,14 @@ export interface DiagramNode extends NodeBox {
   shadowed?: boolean;
   /** Small pill on the card's top-right corner. */
   badge?: string | null;
-  hint?: string;
   /** Single-line card (no subtitle). */
   small?: boolean;
   onActivate?: () => void;
 }
 
 export interface DiagramLane {
-  /** Tooltip title + accessible name, e.g. "Anthropic → HTTPS MCP". */
+  /** Accessible name, e.g. "Anthropic → HTTPS MCP". */
   label: string;
-  detail?: string;
   count?: number;
   /** Dashed lane for hops the MCP server can't see. */
   ghost?: boolean;
@@ -125,15 +123,6 @@ interface TriangleProps {
 /** Height of the box the note card is centered in (the card itself sizes to its content). */
 const NOTE_BOX = 160;
 
-interface Tip {
-  key: string;
-  x: number;
-  y: number;
-  below: boolean;
-  title: string;
-  detail?: string;
-}
-
 const MARKERS = ['idle', 'hover', 'ghost', 'mcp', 'oauth', 'login', 'google', 'discovery', 'dashboard', 'model', 'error', 'neutral'];
 
 /** One arrow sits on the center line; two (each side calls the other) sit side by side. */
@@ -163,7 +152,7 @@ export function Triangle({
   const { current, touching } = useStore(player.store);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [boxWidth, setBoxWidth] = useState(0);
-  const [tip, setTip] = useState<Tip | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     const el = wrapRef.current;
@@ -183,22 +172,20 @@ export function Triangle({
   const replying = current ? activeKey !== laneKey(current.from, current.to) : false;
   const marker = (tone: string) => `url(#${uid}-arrow-${tone})`;
 
-  const showTip = (next: Tip) => setTip(next);
-  const hideTip = (key: string) => setTip((t) => (t?.key === key ? null : t));
-  const tipHandlers = (next: Tip): TipHandlers => ({
-    onPointerEnter: () => showTip(next),
-    onPointerLeave: () => hideTip(next.key),
-    onFocus: () => showTip(next),
-    onBlur: () => hideTip(next.key),
+  // The arrow under the pointer (or keyboard focus) lights up; nothing pops up.
+  const leave = (key: string) => setHovered((h) => (h === key ? null : h));
+  const hoverHandlers = (key: string) => ({
+    onPointerEnter: () => setHovered(key),
+    onPointerLeave: () => leave(key),
+    onFocus: () => setHovered(key),
+    onBlur: () => leave(key),
   });
 
   const renderLane = (key: string, from: NodeBox, to: NodeBox, spec: DiagramLane, edge: DiagramEdge) => {
     const seg = segment(from, to, laneOffset(edge));
     const active = activeKey === key && current;
     const noted = !active && note?.lane === key ? note : null;
-    const hovered = tip?.key === key;
-    const tone = active ? current.tone : noted ? noted.tone : hovered ? 'hover' : spec.ghost ? 'ghost' : 'idle';
-    const mid = pointAt(seg, 0.5);
+    const tone = active ? current.tone : noted ? noted.tone : hovered === key ? 'hover' : spec.ghost ? 'ghost' : 'idle';
     const classes = [
       'tri__lane',
       spec.ghost && 'is-ghost',
@@ -219,16 +206,7 @@ export function Triangle({
         aria-label={`${spec.label}${count ? `, ${count} event${count === 1 ? '' : 's'}` : ''}`}
         onClick={spec.onActivate}
         onKeyDown={activateOnKey(spec.onActivate)}
-        {...tipHandlers({
-          key,
-          x: mid.x,
-          y: mid.y,
-          below: mid.y < height * 0.3,
-          title: spec.label,
-          detail: [spec.detail, count ? `${count} event${count === 1 ? '' : 's'} · click to inspect` : 'Click to inspect']
-            .filter(Boolean)
-            .join(' — '),
-        })}
+        {...hoverHandlers(key)}
       >
         <path d={seg.d} className="tri__lane-hit" />
         <path
@@ -442,14 +420,6 @@ export function Triangle({
             touching={touching.includes(node.id)}
             compact={compact}
             visible={visible}
-            tipHandlers={tipHandlers({
-              key: `node-${node.id}`,
-              x: node.cx,
-              y: node.cy < height * 0.3 ? node.cy + node.h / 2 : node.cy - node.h / 2,
-              below: node.cy < height * 0.3,
-              title: node.title,
-              detail: node.hint,
-            })}
           />
         ))}
 
@@ -488,34 +458,8 @@ export function Triangle({
           )}
         </g>
       </svg>
-
-      {tip && <Tooltip tip={tip} width={width} height={height} />}
     </div>
   );
-}
-
-function Tooltip({ tip, width, height }: { tip: Tip; width: number; height: number }) {
-  const fx = tip.x / width;
-  // Keep the bubble inside the diagram: anchor left / center / right by position.
-  const tx = fx < 0.28 ? '-24px' : fx > 0.72 ? 'calc(-100% + 24px)' : '-50%';
-  const ty = tip.below ? '12px' : 'calc(-100% - 12px)';
-  return (
-    <div
-      className="tri__tip"
-      role="tooltip"
-      style={{ left: `${fx * 100}%`, top: `${(tip.y / height) * 100}%`, transform: `translate(${tx}, ${ty})` }}
-    >
-      <strong>{tip.title}</strong>
-      {tip.detail && <span>{tip.detail}</span>}
-    </div>
-  );
-}
-
-interface TipHandlers {
-  onPointerEnter: () => void;
-  onPointerLeave: () => void;
-  onFocus: () => void;
-  onBlur: () => void;
 }
 
 interface NodeCardProps {
@@ -523,10 +467,9 @@ interface NodeCardProps {
   touching: boolean;
   compact: boolean;
   visible: boolean;
-  tipHandlers: TipHandlers;
 }
 
-function NodeCard({ node, touching, compact, visible, tipHandlers }: NodeCardProps) {
+function NodeCard({ node, touching, compact, visible }: NodeCardProps) {
   const { w, h } = node;
   const Icon = node.icon;
   const interactive = Boolean(node.onActivate);
@@ -585,7 +528,6 @@ function NodeCard({ node, touching, compact, visible, tipHandlers }: NodeCardPro
       aria-label={`${node.title}${node.sub ? ` — ${node.sub}` : ''}${node.badge ? ` (${node.badge})` : ''}`}
       onClick={node.onActivate}
       onKeyDown={activateOnKey(node.onActivate)}
-      {...tipHandlers}
     >
       <rect className="tri__node-halo" x={-6} y={-6} width={w + 12} height={h + 12} rx={16} />
       <rect className="tri__node-ring" x={-3} y={-3} width={w + 6} height={h + 6} rx={13.5} />
