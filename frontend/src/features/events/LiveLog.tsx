@@ -1,9 +1,7 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { fmtTime } from '../../shared/format';
-import { useDismiss } from '../../shared/hooks';
-import { IconChevronDown, IconPause, IconPlay, IconReplay, IconTrash, IconX } from '../../shared/icons';
+import { IconPause, IconPlay, IconTrash } from '../../shared/icons';
 import type { EventKind } from '../../shared/types';
-import type { SampleVariant } from '../remote-flow/sampleFlows';
 import { OriginBadge, SampleBadge, StatusPill } from './badges';
 import { EventDetailModal } from './EventDetail';
 import { clearLive, eventsStore, removeSampleRows, type EventRow } from './live';
@@ -25,15 +23,13 @@ interface LiveLogProps {
   signedIn: boolean;
   paused: boolean;
   onTogglePause: () => void;
-  replaying: SampleVariant | null;
-  onReplay: (variant: SampleVariant) => void;
-  onStopReplay: () => void;
-  googleEnabled: boolean;
+  /** A sample flow is open under the diagram (its rows follow the step on screen). */
+  sampleOpen: boolean;
 }
 
 // memo: the parent re-renders on every animation hop; the log only needs to on new rows / props.
 export const LiveLog = memo(function LiveLog(props: LiveLogProps) {
-  const { signedIn, paused, onTogglePause, replaying, onReplay, onStopReplay, googleEnabled } = props;
+  const { signedIn, paused, onTogglePause, sampleOpen } = props;
   const rows = useStore(eventsStore, (s) => s.rows);
   const [filter, setFilter] = useState<Filter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -66,7 +62,6 @@ export const LiveLog = memo(function LiveLog(props: LiveLogProps) {
             {paused ? <IconPlay size={13} /> : <IconPause size={13} />}
             {paused ? 'Resume animations' : 'Pause animations'}
           </button>
-          <ReplayMenu replaying={replaying} onReplay={onReplay} onStop={onStopReplay} googleEnabled={googleEnabled} />
           {rows.length > 0 && (
             <button type="button" className="btn btn--sm btn--ghost" onClick={clearLive}>
               <IconTrash size={13} /> Clear
@@ -78,7 +73,8 @@ export const LiveLog = memo(function LiveLog(props: LiveLogProps) {
       {!signedIn && (
         <div className="empty live-log__signin">
           <strong>Sign in to watch live traffic</strong>
-          Every request that reaches chuncheon.uz shows up here as it happens. Until then, replay a sample flow.
+          Every request that reaches chuncheon.uz shows up here as it happens. Until then, open a sample flow under the
+          diagram.
           <div>
             <a className="btn btn--primary" href="/login?next=/">
               Sign in
@@ -91,7 +87,7 @@ export const LiveLog = memo(function LiveLog(props: LiveLogProps) {
         <div className="empty">
           <strong>No traffic since you opened this page</strong>
           Requests show up here as they happen; a reload starts empty. Ask Claude, ChatGPT or Gemini to list your files (see
-          Connect) — or replay a sample flow.
+          Connect) — or open a sample flow under the diagram.
         </div>
       )}
 
@@ -109,7 +105,7 @@ export const LiveLog = memo(function LiveLog(props: LiveLogProps) {
         </ul>
       )}
 
-      {hasSamples && !replaying && (
+      {hasSamples && !sampleOpen && (
         <p className="live-log__samples">
           <button type="button" className="link-btn" onClick={removeSampleRows}>
             Remove sample rows
@@ -147,61 +143,5 @@ function LogRow({ row, onOpen }: { row: EventRow; onOpen: () => void }) {
         <StatusPill status={row.status} observed={row.observed} />
       </span>
     </button>
-  );
-}
-
-export function ReplayMenu({
-  replaying,
-  onReplay,
-  onStop,
-  googleEnabled,
-}: {
-  replaying: SampleVariant | null;
-  onReplay: (variant: SampleVariant) => void;
-  onStop: () => void;
-  googleEnabled: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  useDismiss(ref, open, close);
-
-  if (replaying) {
-    return (
-      <button type="button" className="btn btn--sm" onClick={onStop}>
-        <IconX size={13} /> Stop replay
-      </button>
-    );
-  }
-
-  const pick = (variant: SampleVariant) => {
-    setOpen(false);
-    onReplay(variant);
-  };
-
-  return (
-    <div className="replay-menu" ref={ref}>
-      <button
-        type="button"
-        className="btn btn--sm"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <IconReplay size={13} /> Replay sample flow <IconChevronDown size={12} />
-      </button>
-      {open && (
-        <div className="replay-menu__list" role="menu">
-          <button type="button" role="menuitem" onClick={() => pick('password')}>
-            <strong>Password sign-in</strong>
-            <span>Browser sign-in → Allow → code → token → first MCP call</span>
-          </button>
-          <button type="button" role="menuitem" onClick={() => pick('google')}>
-            <strong>Google sign-in</strong>
-            <span>Same, but you sign in with Google (OIDC){googleEnabled ? '' : ' — sample only'}</span>
-          </button>
-        </div>
-      )}
-    </div>
   );
 }

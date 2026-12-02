@@ -14,7 +14,7 @@ export type LiveStatus = 'connecting' | 'live' | 'reconnecting' | 'offline' | 's
 export interface EventRow extends EventSummary {
   /** `ts` in ms */
   t: number;
-  /** Replayed sample flow, not from the server. */
+  /** A step of a sample flow, not from the server. */
   sample?: boolean;
   /** Full payload: streamed by the server, or built in for samples (no fetch needed). */
   full?: EventFull;
@@ -117,11 +117,9 @@ function mergeList(events: (EventSummary | EventFull)[]) {
   eventsStore.set({ rows: [...byId.values()].sort(newestFirst).slice(0, MAX_ROWS) });
 }
 
-/** Adds one replayed sample event (with its full payload). */
-export function addSampleRow(full: EventFull) {
-  const t = Date.parse(full.ts);
-  const row: EventRow = { ...full, t: Number.isNaN(t) ? Date.now() : t, sample: true, full };
-  eventsStore.set((s) => ({ rows: insertRow(s.rows, row) }));
+/** Replaces every sample row with `rows` in one update: the sample flow's events up to the step on screen. */
+export function setSampleRows(rows: EventRow[]) {
+  eventsStore.set((s) => ({ rows: rows.reduce(insertRow, s.rows.filter((r) => !r.sample)) }));
 }
 
 export function removeSampleRows() {

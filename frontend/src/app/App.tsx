@@ -17,7 +17,7 @@ export function App() {
       {backendError && (
         <div className="app__banner" role="status">
           <span>
-            Can't reach the backend ({backendError}). The walkthrough and the sample replays still work.
+            Can't reach the backend ({backendError}). The walkthrough and the sample flows still work.
           </span>
           <button
             type="button"

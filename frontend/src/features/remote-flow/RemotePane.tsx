@@ -2,22 +2,34 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BRANDS, latestBrand, type Brand } from '../../shared/brand';
 import { hostOf } from '../../shared/format';
 import { useNow } from '../../shared/hooks';
-import { IconCircleG, IconCloud, IconDevices, IconPause, IconPlay, IconServer, IconShieldKey } from '../../shared/icons';
+import {
+  IconChevronLeft,
+  IconChevronRight,
+  IconCircleG,
+  IconCloud,
+  IconDevices,
+  IconPause,
+  IconPlay,
+  IconServer,
+  IconShieldKey,
+  IconX,
+} from '../../shared/icons';
 import { Modal } from '../../shared/Modal';
 import { useStore } from '../../shared/store';
-import type { EventKind, PublicConfig } from '../../shared/types';
+import type { EventFull, EventKind, PublicConfig } from '../../shared/types';
 import { isAdmin, sessionStore } from '../auth/session';
 import { InfoModal, type InfoContent } from '../diagram/InfoModal';
 import { laneKey, PacketPlayer, type Hop } from '../diagram/PacketPlayer';
 import { Triangle, type DiagramEdge, type DiagramLane, type DiagramNode, type DiagramNote } from '../diagram/Triangle';
-import { addSampleRow, eventsStore, onFreshEvent, serverNow, type EventRow } from '../events/live';
-import { LiveLog, ReplayMenu } from '../events/LiveLog';
+import { eventsStore, onFreshEvent, serverNow, setSampleRows, type EventRow } from '../events/live';
+import { LiveLog } from '../events/LiveLog';
 import { FilesModal } from '../files/FilesModal';
 import { ClientsTab } from './ClientsTab';
 import { ConnectTab } from './ConnectTab';
 import { LaneModal } from './LaneModal';
 import { buildLaneIndex, GHOST_LANES, hopsForEvent, laneInfo, NOTE_AT, POS, SERVER_FRAME, VIEW } from './remoteDiagram';
-import { buildSampleFlow, type SampleVariant } from './sampleFlows';
+import { buildSampleFlow, type SampleBeat, type SampleVariant } from './sampleFlows';
+import { SampleMenu } from './SampleMenu';
 import { SessionsTab } from './SessionsTab';
 import { StepCard } from './StepCard';
 import { stepNote } from './stepNotes';
@@ -25,7 +37,7 @@ import { UsersTab } from './UsersTab';
 import './RemotePane.scss';
 
 // Right pane: the live view of chuncheon.uz — every captured request animates on the triangle.
-// (When the pane is collapsed the player keeps running "headless", so replays and counts continue.)
+// (When the pane is collapsed the player keeps running "headless", so samples and counts continue.)
 
 type Panel = 'log' | 'sessions' | 'clients' | 'users' | 'connect';
 
@@ -149,123 +161,131 @@ function infoFor(id: string, config: PublicConfig, brand: Brand): InfoContent {
   }
 }
 
-// Demo pacing: each step stays on screen long enough to read its card.
-const BEAT_GAP_MS = 2200; // after a step, before the next one
 const REQUEST_HOLD_MS = 1100; // the request waits at its destination before the reply leaves
 const ONE_WAY_HOLD_MS = 1500; // a hop with no reply (one the server can't see)
 
-interface ReplayState {
+/** Keys these own, so ← → don't step the sample there. */
+const OWNS_ARROW_KEYS = 'input, textarea, select, [contenteditable="true"], [role="menu"], [role="separator"], [role="slider"]';
+
+interface SampleState {
   variant: SampleVariant;
-  /** Step on screen, numbered by first appearance. */
+  /** Step on screen, 1…steps. */
   step: number;
   steps: number;
 }
 
 /** The step whose card is open on its arrow. */
-interface ReplayNote {
+interface SampleNote {
   row: EventRow;
   step: number;
   replied: boolean;
 }
 
-/** Plays the demo script beat by beat; each step's essentials show openly on its arrow. Each event
- *  enters the log when its first hop starts. The last card stays up after the end. */
-function useReplay(player: PacketPlayer, config: PublicConfig) {
-  const [state, setState] = useState<ReplayState | null>(null);
-  const [note, setNote] = useState<ReplayNote | null>(null);
-  const run = useRef(0);
-  const timer = useRef(0);
-  const playing = useRef(false);
+interface SampleScript {
+  variant: SampleVariant;
+  /** Tells this opening's log rows apart from an earlier one's. */
+  id: number;
+  events: EventFull[];
+  /** One step each. */
+  beats: SampleBeat[];
+  /** The step (beat index) where each event first shows up. */
+  firstBeat: number[];
+  rows: Map<number, EventRow>;
+}
 
-  const stop = useCallback(() => {
+/** Each event's log row, made the first time its step is reached (its time is then). */
+function sampleRow(script: SampleScript, event: number): EventRow {
+  let row = script.rows.get(event);
+  if (!row) {
+    const ts = new Date(serverNow()).toISOString();
+    const full = { ...script.events[event]!, id: `smp${script.id}-${event}`, seq: 0, ts };
+    row = { ...full, t: Date.parse(ts), sample: true, full };
+    script.rows.set(event, row);
+  }
+  return row;
+}
+
+/** A sample flow, one step at a time: ‹ › move between steps; each step animates its arrow and
+ *  opens its card. The log holds the events up to the step on screen. */
+function useSampleSteps(player: PacketPlayer, config: PublicConfig) {
+  const [state, setState] = useState<SampleState | null>(null);
+  const [note, setNote] = useState<SampleNote | null>(null);
+  const script = useRef<SampleScript | null>(null);
+  const at = useRef(0);
+  const opened = useRef(0);
+  // Bumped on every move: a step that was left mid-animation must not update the card any more.
+  const run = useRef(0);
+
+  const show = useCallback(
+    (b: number) => {
+      const s = script.current;
+      const beat = s?.beats[b];
+      if (!s || !beat) return;
+      const token = ++run.current;
+      at.current = b;
+      player.clear();
+      player.setPaused(false);
+      setSampleRows(s.events.flatMap((_, e) => (s.firstBeat[e]! <= b ? [sampleRow(s, e)] : [])));
+      const row = sampleRow(s, beat.event);
+      const step = b + 1;
+      const steps = s.beats.length;
+      setState({ variant: s.variant, step, steps });
+      setNote({ row, step, replied: beat.part === 'reply' });
+      const caption = `Step ${step} of ${steps}`;
+      const [request, reply] = hopsForEvent(row, { wrapPrompt: false });
+      const hops: Hop[] = [];
+      if (beat.part !== 'reply' && request) {
+        const oneWay = beat.part === 'request' || !reply;
+        hops.push({ ...request, caption, holdMs: oneWay ? ONE_WAY_HOLD_MS : REQUEST_HOLD_MS });
+      }
+      if (beat.part !== 'request' && reply) {
+        const replied = () => {
+          if (run.current === token) setNote({ row, step, replied: true });
+        };
+        hops.push({ ...reply, caption, holdMs: 300, onStart: replied });
+      }
+      player.enqueue(hops);
+    },
+    [player],
+  );
+
+  const open = useCallback(
+    (variant: SampleVariant) => {
+      const { events, beats } = buildSampleFlow(variant, config);
+      const firstBeat = events.map((_, e) => {
+        const first = beats.findIndex((beat) => beat.event === e);
+        return first < 0 ? Infinity : first;
+      });
+      opened.current += 1;
+      script.current = { variant, id: opened.current, events, beats, firstBeat, rows: new Map() };
+      show(0);
+    },
+    [config, show],
+  );
+
+  /** One step back (-1) or forward (+1); nothing past either end. */
+  const move = useCallback(
+    (delta: number) => {
+      const s = script.current;
+      if (!s) return;
+      const b = Math.min(s.beats.length - 1, Math.max(0, at.current + delta));
+      if (b !== at.current) show(b);
+    },
+    [show],
+  );
+
+  /** Ends the sample; its rows stay in the log. */
+  const close = useCallback(() => {
     run.current += 1;
-    playing.current = false;
-    window.clearTimeout(timer.current);
+    script.current = null;
     player.clear();
     setState(null);
     setNote(null);
   }, [player]);
 
-  /** Live traffic takes over the diagram: drop a finished demo's last card. */
-  const settle = useCallback(() => {
-    if (!playing.current) setNote(null);
-  }, []);
+  const isOpen = useCallback(() => script.current !== null, []);
 
-  const start = useCallback(
-    (variant: SampleVariant) => {
-      stop();
-      player.setPaused(false);
-      const id = run.current;
-      const { events, beats } = buildSampleFlow(variant, config);
-      // Every beat is a step of its own (1…N), so the count only moves forward.
-      const steps = beats.length;
-      const rows = new Map<number, EventRow>();
-      const rowFor = (i: number): EventRow => {
-        let row = rows.get(i);
-        if (!row) {
-          const ts = new Date(serverNow()).toISOString();
-          const full = { ...events[i]!, id: `smp${id}-${i}`, seq: 0, ts };
-          row = { ...full, t: Date.parse(ts), sample: true, full };
-          rows.set(i, row);
-        }
-        return row;
-      };
-      const logged = new Set<number>();
-
-      const playBeat = (b: number) => {
-        if (run.current !== id) return;
-        const beat = beats[b];
-        if (!beat) {
-          playing.current = false;
-          setState(null);
-          return;
-        }
-        const row = rowFor(beat.event);
-        const step = b + 1;
-        const show = (replied: boolean) => () => {
-          if (!logged.has(beat.event)) {
-            logged.add(beat.event);
-            addSampleRow(row.full!);
-          }
-          setState({ variant, step, steps });
-          setNote({ row, step, replied });
-        };
-        const caption = `Step ${step} of ${steps}`;
-        const [request, reply] = hopsForEvent(row, { wrapPrompt: false });
-        const hops: Hop[] = [];
-        if (beat.part !== 'reply' && request) {
-          const oneWay = beat.part === 'request' || !reply;
-          hops.push({ ...request, caption, holdMs: oneWay ? ONE_WAY_HOLD_MS : REQUEST_HOLD_MS, onStart: show(false) });
-        }
-        if (beat.part !== 'request' && reply) hops.push({ ...reply, caption, holdMs: 300, onStart: show(true) });
-        const next = () => {
-          timer.current = window.setTimeout(() => playBeat(b + 1), BEAT_GAP_MS);
-        };
-        if (hops.length === 0) {
-          show(beat.part === 'reply')();
-          next();
-          return;
-        }
-        const last = hops.length - 1;
-        hops[last] = { ...hops[last]!, onEnd: next };
-        player.enqueue(hops);
-      };
-      playing.current = true;
-      setState({ variant, step: 1, steps });
-      playBeat(0);
-    },
-    [player, config, stop],
-  );
-
-  useEffect(
-    () => () => {
-      run.current += 1;
-      window.clearTimeout(timer.current);
-    },
-    [],
-  );
-
-  return { replay: state, note, start, stop, settle };
+  return { sample: state, note, open, move, close, isOpen };
 }
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -290,7 +310,8 @@ export function RemotePane() {
   const signedIn = me?.authenticated === true;
   const admin = isAdmin(me);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const { replay, note, start, stop, settle } = useReplay(player, config);
+  const { sample, note, open, move, close, isOpen } = useSampleSteps(player, config);
+  const sampleOpen = sample !== null;
   const [compact, setCompact] = useState(false);
   const refreshKey = useDebounced(latestSeq, 1500);
   const now = useNow(3000) + offsetMs;
@@ -298,15 +319,30 @@ export function RemotePane() {
   useEffect(() => () => player.clear(), [player]);
   const togglePause = useCallback(() => player.setPaused(!player.store.get().paused), [player]);
 
-  // Animate live events as they arrive (unless animations are paused).
+  // Animate live events as they arrive (unless animations are paused). An open sample keeps the
+  // diagram to itself; live traffic still shows up in the log.
   useEffect(
     () =>
       onFreshEvent((row) => {
-        settle();
-        if (!player.store.get().paused) player.enqueue(hopsForEvent(row));
+        if (!isOpen() && !player.store.get().paused) player.enqueue(hopsForEvent(row));
       }),
-    [player, settle],
+    [player, isOpen],
   );
+
+  // ← → step through an open sample too.
+  useEffect(() => {
+    if (!sampleOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.target instanceof Element && e.target.closest(OWNS_ARROW_KEYS)) return;
+      if (document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      move(e.key === 'ArrowRight' ? 1 : -1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sampleOpen, move]);
 
   const lanes = useMemo(() => buildLaneIndex(rows), [rows]);
   // The top node is the cloud whose traffic came last (Anthropic for Claude, OpenAI for ChatGPT, Google for Gemini).
@@ -320,8 +356,9 @@ export function RemotePane() {
     }
     return false;
   };
-  const signInActive = replay !== null || recent(SIGN_IN_KINDS);
-  const googleActive = recent(['google']);
+  const signInActive = sampleOpen || recent(SIGN_IN_KINDS);
+  // In a sample, Google lights up from its first Google step on, however long each step stays up.
+  const googleActive = (sampleOpen && rows.some((r) => r.sample && r.kind === 'google')) || recent(['google']);
   const lastMcp = rows.find((r) => r.kind === 'mcp');
   const directBadge =
     lastMcp?.origin.kind === 'claude-code' ? 'Claude Code' : lastMcp?.origin.kind === 'inspector' ? 'Inspector' : null;
@@ -424,19 +461,17 @@ export function RemotePane() {
   ];
 
 
-  const caption = replay
-    ? `${paused ? 'Paused · ' : ''}Sample ${replay.variant === 'google' ? 'Google' : 'password'} sign-in · step ${
-        note?.step ?? 1
-      } of ${replay.steps}`
+  const caption = sample
+    ? `${paused ? 'Paused · ' : ''}Sample ${sample.variant === 'google' ? 'Google' : 'password'} sign-in · step ${
+        sample.step
+      } of ${sample.steps}`
     : currentCaption
       ? `${paused ? 'Paused · ' : ''}${currentCaption}`
       : paused
         ? 'Animations paused — new traffic still shows up in the log.'
-        : note
-          ? 'Sample finished.'
-          : signedIn
-            ? `Live — waiting for traffic. Ask ${words.app} to list your files; click any arrow to see its payload.`
-            : 'Sign in to watch live traffic, or replay a sample flow. Click any arrow to see its payload.';
+        : signedIn
+          ? `Live — waiting for traffic. Ask ${words.app} to list your files; click any arrow to see its payload.`
+          : 'Sign in to watch live traffic, or open a sample flow. Click any arrow to see its payload.';
 
   // The open card of the step on screen (essentials only; the arrow's pop-up still has everything).
   const card = note?.row.full ? (
@@ -469,9 +504,35 @@ export function RemotePane() {
           onCompactChange={setCompact}
         />
         {compact && card && <div className={`remote__note-below tone-${diagramNote?.tone ?? 'neutral'}`}>{card}</div>}
-        <p className="remote__caption" aria-live="polite">
-          {caption}
-        </p>
+        <div className="remote__caption-row">
+          {sample && (
+            <button
+              type="button"
+              className="btn remote__step-btn"
+              aria-label="Previous step"
+              title="Previous step (←)"
+              disabled={sample.step <= 1}
+              onClick={() => move(-1)}
+            >
+              <IconChevronLeft size={16} />
+            </button>
+          )}
+          <p className="remote__caption" aria-live="polite">
+            {caption}
+          </p>
+          {sample && (
+            <button
+              type="button"
+              className="btn remote__step-btn"
+              aria-label="Next step"
+              title="Next step (→)"
+              disabled={sample.step >= sample.steps}
+              onClick={() => move(1)}
+            >
+              <IconChevronRight size={16} />
+            </button>
+          )}
+        </div>
         <ul className="legend" aria-label="Colors">
           {LEGEND.map((item) => (
             <li key={item.tone} className={`tone-${item.tone}`}>
@@ -489,12 +550,13 @@ export function RemotePane() {
             {p.id === 'log' && rows.length > 0 && <span className="remote__count">{rows.length}</span>}
           </button>
         ))}
-        <ReplayMenu
-          replaying={replay?.variant ?? null}
-          onReplay={start}
-          onStop={stop}
-          googleEnabled={config.google_enabled}
-        />
+        {sample ? (
+          <button type="button" className="btn btn--sm" onClick={close}>
+            <IconX size={13} /> Close sample
+          </button>
+        ) : (
+          <SampleMenu onOpen={open} googleEnabled={config.google_enabled} />
+        )}
         <button type="button" className="btn btn--sm btn--ghost" aria-pressed={paused} onClick={togglePause}>
           {paused ? <IconPlay size={13} /> : <IconPause size={13} />}
           {paused ? 'Resume' : 'Pause'}
@@ -513,10 +575,7 @@ export function RemotePane() {
               signedIn={signedIn}
               paused={paused}
               onTogglePause={togglePause}
-              replaying={replay?.variant ?? null}
-              onReplay={start}
-              onStopReplay={stop}
-              googleEnabled={config.google_enabled}
+              sampleOpen={sampleOpen}
             />
           )}
           {dialog.panel === 'sessions' && <SessionsTab signedIn={signedIn} refreshKey={refreshKey} />}

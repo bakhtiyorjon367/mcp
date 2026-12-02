@@ -16,6 +16,9 @@
 
 .remote__diagram {
   display: grid;
+  // minmax(0, …): a card's long one-line values must not widen the column. On phones that made the
+  // diagram wide enough to leave its narrow layout, which took the card away again, every frame.
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   width: 100%;
 }
@@ -65,11 +68,26 @@
   font-variant-numeric: tabular-nums;
 }
 
-.remote__caption {
+// The caption, with ‹ › on either side while a sample flow is open.
+.remote__caption-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   min-height: 2.6em;
-  color: var(--text-muted);
   font-size: var(--fs-sm);
+}
+
+.remote__caption {
+  margin: 0;
+  color: var(--text-muted);
   text-align: center;
+}
+
+.remote__step-btn {
+  flex-shrink: 0;
+  width: 32px;
+  padding: 0;
 }
 
 .legend {
